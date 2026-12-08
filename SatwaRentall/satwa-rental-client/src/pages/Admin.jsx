@@ -2,12 +2,11 @@ import React, { useEffect, useState, useRef } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
 import BulletListField from "../components/BulletListField.jsx";
+import { API_BASE_URL as API } from "../api";
 
 export default function Admin() {
   const { user, token, logout } = useAuth();
   const nav = useNavigate();
-
-  const API = import.meta.env.VITE_API_URL;
 
   // ==========================
   // TAB STATE

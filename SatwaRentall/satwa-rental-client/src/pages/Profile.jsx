@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { Link } from "react-router-dom";
-
-const API = import.meta.env.VITE_API_URL;
+import { API_BASE_URL as API } from "../api";
 
 export default function Profile() {
   const { user, token } = useAuth();

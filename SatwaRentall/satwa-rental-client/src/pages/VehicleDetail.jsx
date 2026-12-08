@@ -3,8 +3,7 @@ import { useParams, useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { addItemToCart } from "../utils/cartStorage";
 import { fetchActiveBookings, findActiveBookingForItem } from "../utils/activeBookings";
-
-const API = import.meta.env.VITE_API_URL;
+import { API_BASE_URL as API } from "../api";
 
 export default function VehicleDetail() {
   const { id } = useParams();

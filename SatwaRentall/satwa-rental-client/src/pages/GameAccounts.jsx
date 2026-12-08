@@ -2,8 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import GameAccountCard from "../components/GameAccountCard";
 import { fetchActiveBookings, findActiveBookingForItem } from "../utils/activeBookings";
-
-const API = (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(/\/$/, "");
+import { API_BASE_URL as API } from "../api";
 
 function CatalogMessage({ children, action }) {
   return (

@@ -17,8 +17,7 @@ import {
   Sparkles,
   Eye,
 } from "lucide-react";
-
-const API = import.meta.env.VITE_API_URL;
+import { API_BASE_URL as API } from "../api";
 
 export default function GameAccountDetail() {
   const { id } = useParams();

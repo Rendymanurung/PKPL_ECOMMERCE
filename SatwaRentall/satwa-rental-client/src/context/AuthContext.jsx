@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect } from "react";
 
+import { API_BASE_URL as API } from "../api";
 import { claimGuestCart } from "../utils/cartStorage";
 
 function restoreCart(userId) {
@@ -11,7 +12,6 @@ function restoreCart(userId) {
 }
 
 const AuthContext = createContext();
-const API = import.meta.env.VITE_API_URL;
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);

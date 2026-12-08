@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, Copy, QrCode } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { API_BASE_URL as API } from "../api";
 import { useAuth } from "../context/AuthContext";
 import qrisImage from "../assets/qris_image.png";
-
-const API = import.meta.env.VITE_API_URL;
 
 function formatRupiah(value) {
   return `Rp ${Number(value || 0).toLocaleString("id-ID")}`;

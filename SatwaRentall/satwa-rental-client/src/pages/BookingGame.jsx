@@ -1,12 +1,11 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { API_BASE_URL as API } from "../api";
 import DatePickerField from "../components/DatePickerField";
 import { useAuth } from "../context/AuthContext";
 import { removeCartItem } from "../utils/cartStorage";
 import { addDays, countRentalDays, formatDisplayDate, getToday } from "../utils/dateUtils";
 import { fetchActiveBookings, findActiveBookingForItem } from "../utils/activeBookings";
-
-const API = import.meta.env.VITE_API_URL;
 
 export default function BookingGame() {
   const { id } = useParams();

@@ -1,9 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { CheckCircle2, Clock3, PackageSearch, XCircle } from "lucide-react";
+import { API_BASE_URL as API } from "../api";
 import { useAuth } from "../context/AuthContext";
-
-const API = import.meta.env.VITE_API_URL;
 
 function formatRupiah(value) {
   return `Rp ${Number(value || 0).toLocaleString("id-ID")}`;

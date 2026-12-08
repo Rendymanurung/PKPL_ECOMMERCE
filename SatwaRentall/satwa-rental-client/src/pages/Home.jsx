@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { API_BASE_URL } from "../api";
 
 /**
  * Home.jsx - final
@@ -209,7 +210,7 @@ function ActiveOrdersBar() {
     let mounted = true;
     const load = async () => {
       try {
-        const res = await fetch(`${import.meta.env.VITE_API_URL}/api/bookings/active`);
+        const res = await fetch(`${API_BASE_URL}/api/bookings/active`);
         if (!res.ok) {
           setOrders([]);
           setLoading(false);
