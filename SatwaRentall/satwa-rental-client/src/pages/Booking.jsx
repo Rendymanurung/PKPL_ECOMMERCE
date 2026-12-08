@@ -4,6 +4,7 @@ import DatePickerField from "../components/DatePickerField";
 import { useAuth } from "../context/AuthContext";
 import { removeCartItem } from "../utils/cartStorage";
 import { countRentalDays, formatDisplayDate, getToday } from "../utils/dateUtils";
+import { fetchActiveBookings, findActiveBookingForItem } from "../utils/activeBookings";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -13,6 +14,7 @@ export default function Booking() {
   const { token, user } = useAuth();
 
   const [vehicle, setVehicle] = useState(null);
+  const [activeBooking, setActiveBooking] = useState(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [tanggalMulai, setTanggalMulai] = useState("");
@@ -26,10 +28,16 @@ export default function Booking() {
 
     async function loadVehicle() {
       try {
-        const response = await fetch(`${API}/api/vehicles/${id}`);
+        const [response, bookingsData] = await Promise.all([
+          fetch(`${API}/api/vehicles/${id}`),
+          fetchActiveBookings(API),
+        ]);
         const data = await response.json();
         if (!response.ok) throw new Error(data.msg || "Gagal mengambil data kendaraan.");
-        if (active) setVehicle(data);
+        if (active) {
+          setVehicle(data);
+          setActiveBooking(findActiveBookingForItem(bookingsData, "vehicle", data?.id ?? id));
+        }
       } catch (err) {
         if (active) setError(err.message || "Gagal mengambil data kendaraan.");
       } finally {
@@ -54,9 +62,15 @@ export default function Booking() {
       ? vehicle.specification.split(/,|\n|;/).map((item) => item.trim()).filter(Boolean)
       : vehicle?.specification || [];
 
+  const isBooked = Boolean(activeBooking);
+
   async function handleBooking(event) {
     event.preventDefault();
     setError("");
+    if (isBooked) {
+      setError("Barang ini sedang dibooking oleh user lain dan tidak dapat dipesan saat ini.");
+      return;
+    }
 
     if (!tanggalMulai || !tanggalSelesai || !pickupLocation.trim() || !dropoffLocation.trim()) {
       setError("Tanggal mulai, tanggal selesai, lokasi pengambilan, dan lokasi pengembalian wajib diisi.");
@@ -201,9 +215,26 @@ export default function Booking() {
                 </div>
               </div>
 
+              {isBooked && (
+                <p role="alert" className="rounded-xl border border-stone-600 bg-stone-800/90 p-3 text-sm text-stone-300">
+                  Barang ini sedang dibooking oleh user lain
+                  {activeBooking?.start_date && activeBooking?.end_date
+                    ? ` (${activeBooking.start_date} s/d ${activeBooking.end_date})`
+                    : ""}
+                  {" "}dan sementara tidak dapat dipesan.
+                </p>
+              )}
               {error && <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{error}</p>}
-              <button type="submit" disabled={submitting} className="w-full rounded-xl bg-amber-500 px-5 py-4 font-bold text-stone-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-60">
-                {submitting ? "Memproses..." : "Lanjut ke Pembayaran QRIS"}
+              <button
+                type="submit"
+                disabled={submitting || isBooked}
+                className={
+                  isBooked
+                    ? "w-full cursor-not-allowed rounded-xl bg-stone-700 px-5 py-4 font-bold text-stone-400"
+                    : "w-full rounded-xl bg-amber-500 px-5 py-4 font-bold text-stone-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-60"
+                }
+              >
+                {isBooked ? "Sudah Dibooking" : submitting ? "Memproses..." : "Lanjut ke Pembayaran QRIS"}
               </button>
             </form>
           </section>

@@ -1,14 +1,17 @@
 import React, { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { cartKey, readCart } from "../utils/cartStorage";
 
 export default function Nav() {
   const { user, logout } = useAuth();
+  const location = useLocation();
   const [cartCount, setCartCount] = useState(0);
+  const isAdminPage = location.pathname.startsWith("/admin");
+  const isAdminUser = user?.role === "admin";
 
   useEffect(() => {
-    if (!user?.id) {
+    if (!user?.id || isAdminUser) {
       setCartCount(0);
       return undefined;
     }
@@ -34,7 +37,40 @@ export default function Nav() {
       window.removeEventListener("storage", updateCount);
       window.removeEventListener("satwarentall-cart-updated", updateCount);
     };
-  }, [user?.id]);
+  }, [user?.id, isAdminUser]);
+
+  if (isAdminPage) {
+    return null;
+  }
+
+  if (isAdminUser) {
+    return (
+      <header className="sticky top-0 z-50 border-b border-stone-800 bg-stone-900/95 shadow-lg backdrop-blur-md">
+        <nav className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-4">
+          <h1 className="text-2xl font-bold tracking-wide text-amber-500">
+            <Link to="/admin">SatwaRental Admin</Link>
+          </h1>
+
+          <ul className="flex flex-wrap items-center gap-x-5 gap-y-3 text-sm font-medium text-stone-300">
+            <li>
+              <Link to="/admin" className="transition hover:text-amber-500">
+                Dashboard Admin
+              </Link>
+            </li>
+            <li>
+              <button
+                type="button"
+                onClick={logout}
+                className="rounded-lg bg-stone-800 px-4 py-1.5 text-sm text-stone-300 transition hover:bg-stone-700 hover:text-white"
+              >
+                Logout
+              </button>
+            </li>
+          </ul>
+        </nav>
+      </header>
+    );
+  }
 
   return (
     <header className="sticky top-0 z-50 border-b border-stone-800 bg-stone-900/95 shadow-lg backdrop-blur-md">

@@ -80,17 +80,35 @@ export default function Home() {
         <button
           onClick={prevSlide}
           aria-label="Previous slide"
-          className="absolute left-5 top-1/2 -translate-y-1/2 bg-white/20 backdrop-blur-md text-white border border-white/30 text-3xl w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/40 transition"
+          className="absolute left-5 top-1/2 -translate-y-1/2 bg-white/20 backdrop-blur-md text-white border border-white/30 w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/40 transition"
         >
-          ‹
+          <svg
+            className="w-5 h-5"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={2}
+            aria-hidden="true"
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" d="M15 18l-6-6 6-6" />
+          </svg>
         </button>
 
         <button
           onClick={nextSlide}
           aria-label="Next slide"
-          className="absolute right-5 top-1/2 -translate-y-1/2 bg-white/20 backdrop-blur-md text-white border border-white/30 text-3xl w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/40 transition"
+          className="absolute right-5 top-1/2 -translate-y-1/2 bg-white/20 backdrop-blur-md text-white border border-white/30 w-10 h-10 flex items-center justify-center rounded-full hover:bg-white/40 transition"
         >
-          ›
+          <svg
+            className="w-5 h-5"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={2}
+            aria-hidden="true"
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" d="M9 18l6-6-6-6" />
+          </svg>
         </button>
       </section>
 
@@ -222,10 +240,20 @@ function ActiveOrdersBar() {
     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
       {orders.filter(Boolean).slice(0, 6).map((o) => (
         <div key={o.id} className="bg-stone-800 p-4 rounded-xl shadow-lg border border-stone-700 flex gap-4 items-center hover:bg-stone-700/80 transition">
-          <img src={o.vehicle?.image_url || `https://placehold.co/120x80/292524/a8a29e?text=No+Image`} alt={o.vehicle?.name} className="w-28 h-20 object-cover rounded-lg" />
+          <img
+            src={
+              o.vehicle?.image_url ||
+              o.game_account?.image_url ||
+              "https://placehold.co/120x80/292524/a8a29e?text=No+Image"
+            }
+            alt={o.vehicle?.name || o.game_account?.name || "Item"}
+            className="w-28 h-20 object-cover rounded-lg"
+          />
           <div className="flex-1">
             <div className="flex justify-between items-start">
-              <h4 className="font-semibold text-stone-200">{o.vehicle?.name || "—"}</h4>
+              <h4 className="font-semibold text-stone-200">
+                {o.vehicle?.name || o.game_account?.name || "—"}
+              </h4>
               <span className="text-xs text-amber-500 bg-amber-500/10 px-2 py-0.5 rounded-full">{o.booking_status}</span>
             </div>
             <p className="text-sm text-stone-400">{o.start_date} → {o.end_date}</p>

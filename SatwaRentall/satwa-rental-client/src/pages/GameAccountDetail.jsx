@@ -2,6 +2,7 @@ import React, { useEffect, useState, useMemo } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { addItemToCart } from "../utils/cartStorage";
+import { fetchActiveBookings, findActiveBookingForItem } from "../utils/activeBookings";
 import {
   ChevronLeft,
   Search,
@@ -25,25 +26,34 @@ export default function GameAccountDetail() {
   const { user } = useAuth();
 
   const [account, setAccount] = useState(null);
+  const [activeBooking, setActiveBooking] = useState(null);
   const [loading, setLoading] = useState(true);
   const [skinSearch, setSkinSearch] = useState("");
   const [selectedDuration, setSelectedDuration] = useState(null);
   const [qty, setQty] = useState(1);
 
   useEffect(() => {
+    const controller = new AbortController();
     const load = async () => {
       try {
-        const res = await fetch(`${API}/api/game-accounts/${id}`);
+        const [res, bookingsData] = await Promise.all([
+          fetch(`${API}/api/game-accounts/${id}`, { signal: controller.signal }),
+          fetchActiveBookings(API, controller.signal),
+        ]);
         if (!res.ok) throw new Error("Not found");
         const data = await res.json();
         setAccount(data);
+        setActiveBooking(findActiveBookingForItem(bookingsData, "game_account", data?.id ?? id));
       } catch (err) {
-        console.error("Fetch game account detail error:", err);
+        if (err.name !== "AbortError") {
+          console.error("Fetch game account detail error:", err);
+        }
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
     load();
+    return () => controller.abort();
   }, [id]);
 
   /* ─── Loading & 404 ─── */
@@ -98,18 +108,43 @@ export default function GameAccountDetail() {
     { label: "1D", days: 1, price: pricePerDay },
   ];
 
+  const isBooked = Boolean(activeBooking);
+
   /* ─── Handlers ─── */
-  const handleRentNow = () => {
+  const handleRentNow = (useSelectedDuration = false) => {
+    if (isBooked) return;
     if (!user) {
       alert("Silakan login terlebih dahulu!");
       setTimeout(() => navigate("/login"), 500);
       return;
     }
     localStorage.setItem("selected_game_account", JSON.stringify(account));
+
+    if (selectedDuration !== null) {
+      const selectedDays = durations[selectedDuration].days;
+      const safeQty = Math.max(1, Number(qty) || 1);
+      const totalDays = selectedDays * safeQty;
+      const params = new URLSearchParams({
+        days: String(totalDays),
+        duration: String(selectedDays),
+        qty: String(safeQty),
+      });
+      navigate(`/booking-game/${account.id}?${params.toString()}`, {
+        state: { durationDays: selectedDays, qty: safeQty, totalDays },
+      });
+      return;
+    }
+
+    if (useSelectedDuration) {
+      alert("Pilih durasi sewa terlebih dahulu.");
+      return;
+    }
+
     navigate(`/booking-game/${account.id}`);
   };
 
   const handleAddToCart = () => {
+    if (isBooked) return;
     const item = {
       item_type: "game_account",
       item_id: account.id,
@@ -160,6 +195,7 @@ export default function GameAccountDetail() {
         {/* ===== RIGHT COLUMN — Sticky Info (40%) ===== */}
         <RightPanel
           account={account}
+          activeBooking={activeBooking}
           specs={specs}
           skinSearch={skinSearch}
           setSkinSearch={setSkinSearch}
@@ -237,6 +273,7 @@ function LeftGallery({ allImages, account }) {
    ================================================================ */
 function RightPanel({
   account,
+  activeBooking = null,
   specs,
   skinSearch,
   setSkinSearch,
@@ -248,6 +285,7 @@ function RightPanel({
   onRentNow,
   onAddToCart,
 }) {
+  const isBooked = Boolean(activeBooking);
   // Filter specs by search
   const filteredSpecs = useMemo(() => {
     if (!skinSearch.trim()) return specs;
@@ -296,10 +334,17 @@ function RightPanel({
         {/* ── Status Grid ── */}
         <div className="bg-[#111] rounded-xl border border-white/5 divide-y divide-white/5">
           <StatusRow icon={<Shield size={14} />} label="Status">
-            <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 bg-emerald-400 rounded-full animate-pulse" />
-              <span className="text-emerald-400 font-medium text-sm">Ready to Use</span>
-            </span>
+            {isBooked ? (
+              <span className="flex items-center gap-1.5">
+                <span className="w-2 h-2 bg-stone-400 rounded-full" />
+                <span className="text-stone-400 font-medium text-sm">Sudah Dibooking</span>
+              </span>
+            ) : (
+              <span className="flex items-center gap-1.5">
+                <span className="w-2 h-2 bg-emerald-400 rounded-full animate-pulse" />
+                <span className="text-emerald-400 font-medium text-sm">Ready to Use</span>
+              </span>
+            )}
           </StatusRow>
           <StatusRow icon={<Clock size={14} />} label="Rent Count">
             <span className="text-white text-sm font-medium">—</span>
@@ -361,21 +406,41 @@ function RightPanel({
           </div>
         )}
 
+        {isBooked && (
+          <div className="rounded-xl border border-stone-600 bg-stone-900/90 px-4 py-3 text-sm text-stone-300">
+            Akun game ini sedang dibooking oleh user lain
+            {activeBooking?.start_date && activeBooking?.end_date
+              ? ` (${activeBooking.start_date} s/d ${activeBooking.end_date})`
+              : ""}
+            {" "}dan sementara tidak dapat disewa.
+          </div>
+        )}
+
         {/* ── Action Buttons ── */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <button
             type="button"
+            disabled={isBooked}
             onClick={onAddToCart}
-            className="border border-amber-500/60 hover:bg-amber-500/10 text-amber-400 font-bold py-3.5 rounded-xl transition-all active:scale-[0.97] text-sm"
+            className={
+              isBooked
+                ? "cursor-not-allowed border border-stone-700 bg-stone-800/80 text-stone-500 font-bold py-3.5 rounded-xl text-sm"
+                : "border border-amber-500/60 hover:bg-amber-500/10 text-amber-400 font-bold py-3.5 rounded-xl transition-all active:scale-[0.97] text-sm"
+            }
           >
-            + Tambah ke Keranjang
+            {isBooked ? "Tidak Tersedia" : "+ Tambah ke Keranjang"}
           </button>
           <button
             type="button"
-            onClick={onRentNow}
-            className="relative bg-gradient-to-r from-red-700 to-red-600 hover:from-red-600 hover:to-red-500 text-white font-bold py-3.5 rounded-xl transition-all shadow-lg shadow-red-900/30 hover:shadow-red-800/50 active:scale-[0.97] text-sm uppercase tracking-wider"
+            disabled={isBooked}
+            onClick={() => onRentNow(false)}
+            className={
+              isBooked
+                ? "cursor-not-allowed bg-stone-700 text-stone-400 font-bold py-3.5 rounded-xl text-sm uppercase tracking-wider"
+                : "relative bg-gradient-to-r from-red-700 to-red-600 hover:from-red-600 hover:to-red-500 text-white font-bold py-3.5 rounded-xl transition-all shadow-lg shadow-red-900/30 hover:shadow-red-800/50 active:scale-[0.97] text-sm uppercase tracking-wider"
+            }
           >
-            Rent Now
+            {isBooked ? "Sudah Dibooking" : "Rent Now"}
           </button>
         </div>
 
@@ -436,16 +501,20 @@ function RightPanel({
 
         {/* ── Select Duration / Confirm Button ── */}
         <button
+          disabled={isBooked}
           onClick={() => {
-            if (selectedDuration === null) {
-              alert("Pilih durasi sewa terlebih dahulu.");
-              return;
-            }
-            onRentNow();
+            if (isBooked) return;
+            onRentNow(true);
           }}
-          className="w-full bg-[#111] hover:bg-[#1a1a1a] border border-white/10 hover:border-white/20 text-stone-300 font-semibold py-4 rounded-xl transition-all text-sm active:scale-[0.98]"
+          className={
+            isBooked
+              ? "w-full cursor-not-allowed bg-stone-800 border border-stone-700 text-stone-500 font-semibold py-4 rounded-xl text-sm"
+              : "w-full bg-[#111] hover:bg-[#1a1a1a] border border-white/10 hover:border-white/20 text-stone-300 font-semibold py-4 rounded-xl transition-all text-sm active:scale-[0.98]"
+          }
         >
-          {selectedDuration !== null
+          {isBooked
+            ? "Sudah Dibooking"
+            : selectedDuration !== null
             ? `Konfirmasi — IDR ${(durations[selectedDuration].price * qty).toLocaleString("id-ID")}`
             : "Select Duration"}
         </button>

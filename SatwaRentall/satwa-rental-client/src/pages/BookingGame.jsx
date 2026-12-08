@@ -1,34 +1,82 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import DatePickerField from "../components/DatePickerField";
 import { useAuth } from "../context/AuthContext";
 import { removeCartItem } from "../utils/cartStorage";
-import { countRentalDays, formatDisplayDate, getToday } from "../utils/dateUtils";
+import { addDays, countRentalDays, formatDisplayDate, getToday } from "../utils/dateUtils";
+import { fetchActiveBookings, findActiveBookingForItem } from "../utils/activeBookings";
 
 const API = import.meta.env.VITE_API_URL;
 
 export default function BookingGame() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [searchParams] = useSearchParams();
   const { token, user } = useAuth();
 
+  const presetDays = useMemo(() => {
+    const fromQuery = Number(searchParams.get("days"));
+    const fromState = Number(location.state?.totalDays);
+    const raw = Number.isInteger(fromQuery) && fromQuery > 0 ? fromQuery : fromState;
+    return Number.isInteger(raw) && raw > 0 ? raw : 0;
+  }, [searchParams, location.state]);
+
+  const presetDuration = useMemo(() => {
+    const fromQuery = Number(searchParams.get("duration"));
+    const fromState = Number(location.state?.durationDays);
+    const raw = Number.isInteger(fromQuery) && fromQuery > 0 ? fromQuery : fromState;
+    return Number.isInteger(raw) && raw > 0 ? raw : 0;
+  }, [searchParams, location.state]);
+
+  const presetQty = useMemo(() => {
+    const fromQuery = Number(searchParams.get("qty"));
+    const fromState = Number(location.state?.qty);
+    const raw = Number.isInteger(fromQuery) && fromQuery > 0 ? fromQuery : fromState;
+    return Number.isInteger(raw) && raw > 0 ? raw : 1;
+  }, [searchParams, location.state]);
+
   const [account, setAccount] = useState(null);
+  const [activeBooking, setActiveBooking] = useState(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [tanggalMulai, setTanggalMulai] = useState("");
-  const [tanggalSelesai, setTanggalSelesai] = useState("");
+  const [tanggalMulai, setTanggalMulai] = useState(() => (presetDays > 0 ? getToday() : ""));
+  const [tanggalSelesai, setTanggalSelesai] = useState(() =>
+    presetDays > 0 ? addDays(getToday(), presetDays - 1) : ""
+  );
   const [pickupLocation, setPickupLocation] = useState("");
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (presetDays > 0) {
+      const today = getToday();
+      setTanggalMulai(today);
+      setTanggalSelesai(addDays(today, presetDays - 1));
+    }
+  }, [presetDays]);
+
+  const handleStartDateChange = (nextStart) => {
+    setTanggalMulai(nextStart);
+    if (presetDays > 0 && nextStart) {
+      setTanggalSelesai(addDays(nextStart, presetDays - 1));
+    }
+  };
 
   useEffect(() => {
     let active = true;
 
     async function loadAccount() {
       try {
-        const response = await fetch(`${API}/api/game-accounts/${id}`);
+        const [response, bookingsData] = await Promise.all([
+          fetch(`${API}/api/game-accounts/${id}`),
+          fetchActiveBookings(API),
+        ]);
         const data = await response.json();
         if (!response.ok) throw new Error(data.msg || "Gagal mengambil data akun game.");
-        if (active) setAccount(data);
+        if (active) {
+          setAccount(data);
+          setActiveBooking(findActiveBookingForItem(bookingsData, "game_account", data?.id ?? id));
+        }
       } catch (err) {
         if (active) setError(err.message || "Gagal mengambil data akun game.");
       } finally {
@@ -53,9 +101,15 @@ export default function BookingGame() {
       ? account.specification.split(/,|\n|;/).map((item) => item.trim()).filter(Boolean)
       : account?.specification || [];
 
+  const isBooked = Boolean(activeBooking);
+
   async function handleBooking(event) {
     event.preventDefault();
     setError("");
+    if (isBooked) {
+      setError("Akun game ini sedang dibooking oleh user lain dan tidak dapat dipesan saat ini.");
+      return;
+    }
 
     if (!tanggalMulai || !tanggalSelesai || !pickupLocation.trim()) {
       setError("Tanggal mulai, tanggal selesai, dan lokasi pengambilan wajib diisi.");
@@ -154,6 +208,15 @@ export default function BookingGame() {
 
           <section className="rounded-3xl border border-stone-800 bg-stone-900 p-6">
             <h2 className="mb-5 border-b border-stone-800 pb-3 text-xl font-bold">Data Pemesanan</h2>
+            {presetDays > 0 && (
+              <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-300">
+                Tanggal otomatis diatur sesuai pilihan paket{" "}
+                <strong>
+                  {presetDuration > 0 ? `${presetDuration} hari × ${presetQty} (${presetDays} hari)` : `${presetDays} hari`}
+                </strong>
+                . Anda tetap bisa mengubah tanggal mulai atau selesai jika diperlukan.
+              </div>
+            )}
             <form onSubmit={handleBooking} noValidate className="space-y-4">
               <div>
                 <label htmlFor="start-date" className="mb-2 block text-sm font-semibold text-stone-300">Tanggal Mulai <span className="text-red-400">*</span></label>
@@ -162,7 +225,7 @@ export default function BookingGame() {
                   label="Tanggal Mulai"
                   min={getToday()}
                   value={tanggalMulai}
-                  onChange={setTanggalMulai}
+                  onChange={handleStartDateChange}
                 />
               </div>
               <div>
@@ -196,9 +259,26 @@ export default function BookingGame() {
                 </div>
               </div>
 
+              {isBooked && (
+                <p role="alert" className="rounded-xl border border-stone-600 bg-stone-800/90 p-3 text-sm text-stone-300">
+                  Akun game ini sedang dibooking oleh user lain
+                  {activeBooking?.start_date && activeBooking?.end_date
+                    ? ` (${activeBooking.start_date} s/d ${activeBooking.end_date})`
+                    : ""}
+                  {" "}dan sementara tidak dapat dipesan.
+                </p>
+              )}
               {error && <p role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{error}</p>}
-              <button type="submit" disabled={submitting} className="w-full rounded-xl bg-amber-500 px-5 py-4 font-bold text-stone-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-60">
-                {submitting ? "Memproses..." : "Lanjut ke Pembayaran QRIS"}
+              <button
+                type="submit"
+                disabled={submitting || isBooked}
+                className={
+                  isBooked
+                    ? "w-full cursor-not-allowed rounded-xl bg-stone-700 px-5 py-4 font-bold text-stone-400"
+                    : "w-full rounded-xl bg-amber-500 px-5 py-4 font-bold text-stone-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-60"
+                }
+              >
+                {isBooked ? "Sudah Dibooking" : submitting ? "Memproses..." : "Lanjut ke Pembayaran QRIS"}
               </button>
             </form>
           </section>

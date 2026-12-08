@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useRef } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
+import BulletListField from "../components/BulletListField.jsx";
 
 export default function Admin() {
   const { user, token, logout } = useAuth();
@@ -23,9 +24,11 @@ export default function Admin() {
     jenis: "",
     harga: "",
     gambar: "",
-    spesifikasi: "",
-    images: ""
+    spesifikasi: [],
+    images: []
   });
+  const [specDraft, setSpecDraft] = useState("");
+  const [imageDraft, setImageDraft] = useState("");
 
   // ==========================
   // AKUN GAME STATE
@@ -38,9 +41,11 @@ export default function Admin() {
     harga: "",
     gambar: "",
     deskripsi: "",
-    spesifikasi: "",
-    images: ""
+    spesifikasi: [],
+    images: []
   });
+  const [gameSpecDraft, setGameSpecDraft] = useState("");
+  const [gameImageDraft, setGameImageDraft] = useState("");
 
   // ==========================
   // LOG STATE
@@ -138,20 +143,30 @@ export default function Admin() {
   // ==========================
   // BARANG CRUD
   // ==========================
-  const resetForm = () =>
-    setForm({ id: null, nama: "", jenis: "", harga: "", gambar: "", spesifikasi: "", images: "" });
+  const resetForm = () => {
+    setForm({ id: null, nama: "", jenis: "", harga: "", gambar: "", spesifikasi: [], images: [] });
+    setSpecDraft("");
+    setImageDraft("");
+  };
 
   const save = async (e) => {
     e.preventDefault();
     if (!form.nama || !form.harga) return alert("Isi nama dan harga.");
+
+    const finalSpecs = [...form.spesifikasi, ...(specDraft.trim() ? [specDraft.trim()] : [])]
+      .map((s) => s.trim())
+      .filter((s) => s !== "");
+    const finalImages = [...form.images, ...(imageDraft.trim() ? [imageDraft.trim()] : [])]
+      .map((s) => s.trim())
+      .filter((s) => s !== "");
 
     const payload = {
       name: form.nama,
       type: form.jenis,
       price_per_day: Number(form.harga),
       image_url: form.gambar,
-      specification: form.spesifikasi.split("\n").map((s) => s.trim()).filter((s) => s !== ""),
-      images: form.images.split("\n").map((s) => s.trim()).filter((s) => s !== "")
+      specification: finalSpecs,
+      images: finalImages
     };
 
     const method = form.id ? "PUT" : "POST";
@@ -174,25 +189,30 @@ export default function Admin() {
   };
 
   const edit = (v) => {
-    let specText = "";
+    let specList = [];
     if (v.specification && Array.isArray(v.specification)) {
-      specText = v.specification.map(s => {
-        if (typeof s === "object" && s !== null) {
-          return s.key && s.value ? `${s.key}: ${s.value}` : JSON.stringify(s);
-        }
-        return String(s);
-      }).join("\n");
+      specList = v.specification
+        .map((s) => {
+          if (typeof s === "object" && s !== null) {
+            return s.key && s.value ? `${s.key}: ${s.value}` : JSON.stringify(s);
+          }
+          return String(s);
+        })
+        .map((s) => s.trim())
+        .filter((s) => s !== "");
     }
 
     setForm({
       id: v.id,
-      nama: v.name,
-      jenis: v.type,
-      harga: v.price_per_day,
-      gambar: v.image_url,
-      spesifikasi: specText,
-      images: v.images?.join("\n") || ""
+      nama: v.name || "",
+      jenis: v.type || "",
+      harga: v.price_per_day ?? "",
+      gambar: v.image_url || "",
+      spesifikasi: specList,
+      images: Array.isArray(v.images) ? v.images.filter(Boolean) : []
     });
+    setSpecDraft("");
+    setImageDraft("");
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -215,12 +235,22 @@ export default function Admin() {
   // ==========================
   // AKUN GAME CRUD
   // ==========================
-  const resetGameForm = () =>
-    setGameForm({ id: null, nama: "", game: "", harga: "", gambar: "", deskripsi: "", spesifikasi: "", images: "" });
+  const resetGameForm = () => {
+    setGameForm({ id: null, nama: "", game: "", harga: "", gambar: "", deskripsi: "", spesifikasi: [], images: [] });
+    setGameSpecDraft("");
+    setGameImageDraft("");
+  };
 
   const saveGame = async (e) => {
     e.preventDefault();
     if (!gameForm.nama || !gameForm.harga || !gameForm.game) return alert("Isi nama, game, dan harga.");
+
+    const finalSpecs = [...gameForm.spesifikasi, ...(gameSpecDraft.trim() ? [gameSpecDraft.trim()] : [])]
+      .map((s) => s.trim())
+      .filter((s) => s !== "");
+    const finalImages = [...gameForm.images, ...(gameImageDraft.trim() ? [gameImageDraft.trim()] : [])]
+      .map((s) => s.trim())
+      .filter((s) => s !== "");
 
     const payload = {
       name: gameForm.nama,
@@ -228,8 +258,8 @@ export default function Admin() {
       price_per_day: Number(gameForm.harga),
       image_url: gameForm.gambar,
       description: gameForm.deskripsi,
-      specification: gameForm.spesifikasi.split("\n").map((s) => s.trim()).filter((s) => s !== ""),
-      images: gameForm.images.split("\n").map((s) => s.trim()).filter((s) => s !== "")
+      specification: finalSpecs,
+      images: finalImages
     };
 
     const method = gameForm.id ? "PUT" : "POST";
@@ -252,26 +282,31 @@ export default function Admin() {
   };
 
   const editGame = (a) => {
-    let specText = "";
+    let specList = [];
     if (a.specification && Array.isArray(a.specification)) {
-      specText = a.specification.map(s => {
-        if (typeof s === "object" && s !== null) {
-          return s.key && s.value ? `${s.key}: ${s.value}` : JSON.stringify(s);
-        }
-        return String(s);
-      }).join("\n");
+      specList = a.specification
+        .map((s) => {
+          if (typeof s === "object" && s !== null) {
+            return s.key && s.value ? `${s.key}: ${s.value}` : JSON.stringify(s);
+          }
+          return String(s);
+        })
+        .map((s) => s.trim())
+        .filter((s) => s !== "");
     }
 
     setGameForm({
       id: a.id,
-      nama: a.name,
-      game: a.game,
-      harga: a.price_per_day,
+      nama: a.name || "",
+      game: a.game || "",
+      harga: a.price_per_day ?? "",
       gambar: a.image_url || "",
       deskripsi: a.description || "",
-      spesifikasi: specText,
-      images: a.images?.join("\n") || ""
+      spesifikasi: specList,
+      images: Array.isArray(a.images) ? a.images.filter(Boolean) : []
     });
+    setGameSpecDraft("");
+    setGameImageDraft("");
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -373,20 +408,118 @@ export default function Admin() {
       {activeTab === "barang" && (
         <>
           {/* FORM INPUT */}
-          <div className="bg-stone-800 p-8 rounded-2xl shadow-xl border border-stone-700 mb-8 max-w-lg">
-            <h2 className="font-semibold mb-4 text-amber-500 text-xl border-b border-stone-700 pb-2">
-              {form.id ? "Edit Barang" : "Tambah Barang"}
-            </h2>
-            <form onSubmit={save} className="space-y-4">
-              <input value={form.nama} onChange={(e) => setForm({ ...form, nama: e.target.value })} placeholder="Nama Barang" className="w-full border border-stone-700 bg-stone-900 text-stone-200 px-4 py-3 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none" />
-              <input value={form.jenis} onChange={(e) => setForm({ ...form, jenis: e.target.value })} placeholder="Jenis (Elektronik/Kamera dll)" className="w-full border border-stone-700 bg-stone-900 text-stone-200 px-4 py-3 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none" />
-              <input value={form.harga} onChange={(e) => setForm({ ...form, harga: e.target.value })} placeholder="Harga per hari" type="number" className="w-full border border-stone-700 bg-stone-900 text-stone-200 px-4 py-3 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none" />
-              <input value={form.gambar} onChange={(e) => setForm({ ...form, gambar: e.target.value })} placeholder="URL Gambar" className="w-full border border-stone-700 bg-stone-900 text-stone-200 px-4 py-3 rounded-xl focus:ring-2 focus:ring-amber-500 outline-none" />
-              <textarea value={form.spesifikasi} onChange={(e) => setForm({ ...form, spesifikasi: e.target.value })} placeholder={`Spesifikasi (1 baris = 1 poin)\nAC Dingin\n7 Kursi\nTransmisi Manual`} className="w-full border border-stone-700 bg-stone-900 text-stone-200 px-4 py-3 rounded-xl h-32 focus:ring-2 focus:ring-amber-500 outline-none" />
-              <textarea value={form.images} onChange={(e) => setForm({ ...form, images: e.target.value })} placeholder={`Foto Detail (1 URL per baris)\nhttps://example.com/foto1.jpg\nhttps://example.com/foto2.jpg`} className="w-full border border-stone-700 bg-stone-900 text-stone-200 px-4 py-3 rounded-xl h-24 focus:ring-2 focus:ring-amber-500 outline-none" />
-              <div className="flex gap-3 pt-2">
-                <button type="submit" className="bg-amber-600 text-stone-900 font-bold px-6 py-2.5 rounded-xl hover:bg-amber-500 transition">{form.id ? "Update" : "Simpan"}</button>
-                <button type="button" onClick={resetForm} className="bg-stone-700 text-stone-300 px-6 py-2.5 rounded-xl hover:bg-stone-600 transition">Reset</button>
+          <div className="mb-8 max-w-2xl rounded-2xl border border-stone-700 bg-stone-800/90 p-6 md:p-8 shadow-xl">
+            <div className="mb-6 flex items-center justify-between border-b border-stone-700 pb-3">
+              <h2 className="text-xl font-bold text-amber-500">
+                {form.id ? "Edit Barang" : "Tambah Barang"}
+              </h2>
+              {form.id && (
+                <span className="rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-400">
+                  Mode Edit #{form.id}
+                </span>
+              )}
+            </div>
+
+            <form onSubmit={save} className="space-y-5">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label className="text-sm font-semibold text-stone-300">Nama Barang</label>
+                  <input
+                    value={form.nama}
+                    onChange={(e) => setForm({ ...form, nama: e.target.value })}
+                    placeholder="Contoh: Kamera Sony A7 III"
+                    className="w-full rounded-xl border border-stone-700 bg-stone-900 px-4 py-2.5 text-sm text-stone-200 outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-sm font-semibold text-stone-300">Jenis</label>
+                  <input
+                    value={form.jenis}
+                    onChange={(e) => setForm({ ...form, jenis: e.target.value })}
+                    placeholder="Elektronik / Kamera / dll"
+                    className="w-full rounded-xl border border-stone-700 bg-stone-900 px-4 py-2.5 text-sm text-stone-200 outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-sm font-semibold text-stone-300">Harga per Hari (Rp)</label>
+                  <input
+                    value={form.harga}
+                    onChange={(e) => setForm({ ...form, harga: e.target.value })}
+                    placeholder="Contoh: 150000"
+                    type="number"
+                    className="w-full rounded-xl border border-stone-700 bg-stone-900 px-4 py-2.5 text-sm text-stone-200 outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-sm font-semibold text-stone-300">URL Gambar Utama</label>
+                  <input
+                    value={form.gambar}
+                    onChange={(e) => setForm({ ...form, gambar: e.target.value })}
+                    placeholder="https://example.com/gambar.jpg"
+                    className="w-full rounded-xl border border-stone-700 bg-stone-900 px-4 py-2.5 text-sm text-stone-200 outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+              </div>
+
+              {form.gambar?.trim() && (
+                <div className="flex items-center gap-3 rounded-xl border border-stone-700/80 bg-stone-900/60 p-3">
+                  <img
+                    src={form.gambar}
+                    alt="Preview utama"
+                    onError={(e) => {
+                      e.currentTarget.style.display = "none";
+                    }}
+                    className="h-14 w-20 rounded-lg border border-stone-700 object-cover"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-stone-300">Preview Gambar Utama</p>
+                    <p className="truncate text-xs text-stone-500">{form.gambar}</p>
+                  </div>
+                </div>
+              )}
+
+              <BulletListField
+                label="Spesifikasi"
+                helperText="Tambahkan poin spesifikasi satu per satu tanpa perlu tekan Enter untuk baris baru."
+                items={form.spesifikasi}
+                onChange={(next) => setForm({ ...form, spesifikasi: next })}
+                draft={specDraft}
+                onDraftChange={setSpecDraft}
+                placeholder="Contoh: AC Dingin / 7 Kursi / Transmisi Manual"
+                addButtonLabel="Tambah"
+                accent="amber"
+              />
+
+              <BulletListField
+                label="Foto Detail"
+                helperText="Tambahkan URL foto tambahan satu per satu."
+                items={form.images}
+                onChange={(next) => setForm({ ...form, images: next })}
+                draft={imageDraft}
+                onDraftChange={setImageDraft}
+                placeholder="https://example.com/foto1.jpg"
+                addButtonLabel="Tambah Foto"
+                accent="amber"
+                isImageList
+              />
+
+              <div className="flex gap-3 border-t border-stone-700/80 pt-4">
+                <button
+                  type="submit"
+                  className="rounded-xl bg-amber-600 px-6 py-2.5 font-bold text-stone-900 transition hover:bg-amber-500"
+                >
+                  {form.id ? "Update Barang" : "Simpan Barang"}
+                </button>
+                <button
+                  type="button"
+                  onClick={resetForm}
+                  className="rounded-xl bg-stone-700 px-6 py-2.5 text-stone-300 transition hover:bg-stone-600"
+                >
+                  {form.id ? "Batal Edit" : "Reset"}
+                </button>
               </div>
             </form>
           </div>
@@ -412,21 +545,111 @@ export default function Admin() {
       {activeTab === "game" && (
         <>
           {/* FORM INPUT GAME */}
-          <div className="bg-stone-800 p-8 rounded-2xl shadow-xl border-l-4 border-l-orange-500 border-stone-700 mb-8 max-w-lg">
-            <h2 className="font-semibold mb-4 text-orange-500 text-xl border-b border-stone-700 pb-2">
-              {gameForm.id ? "Edit Akun Game" : "Tambah Akun Game"}
-            </h2>
-            <form onSubmit={saveGame} className="space-y-4">
-              <input value={gameForm.nama} onChange={(e) => setGameForm({ ...gameForm, nama: e.target.value })} placeholder="Nama Akun (contoh: Akun ML Sultan)" className="w-full border border-stone-700 bg-stone-900 text-stone-200 px-4 py-3 rounded-xl focus:ring-2 focus:ring-orange-500 outline-none" />
-              <input value={gameForm.game} onChange={(e) => setGameForm({ ...gameForm, game: e.target.value })} placeholder="Nama Game (contoh: Mobile Legends)" className="w-full border border-stone-700 bg-stone-900 text-stone-200 px-4 py-3 rounded-xl focus:ring-2 focus:ring-orange-500 outline-none" />
-              <input value={gameForm.harga} onChange={(e) => setGameForm({ ...gameForm, harga: e.target.value })} placeholder="Harga per hari" type="number" className="w-full border border-stone-700 bg-stone-900 text-stone-200 px-4 py-3 rounded-xl focus:ring-2 focus:ring-orange-500 outline-none" />
-              <input value={gameForm.gambar} onChange={(e) => setGameForm({ ...gameForm, gambar: e.target.value })} placeholder="URL Gambar" className="w-full border border-stone-700 bg-stone-900 text-stone-200 px-4 py-3 rounded-xl focus:ring-2 focus:ring-orange-500 outline-none" />
-              <input value={gameForm.deskripsi} onChange={(e) => setGameForm({ ...gameForm, deskripsi: e.target.value })} placeholder="Deskripsi singkat" className="w-full border border-stone-700 bg-stone-900 text-stone-200 px-4 py-3 rounded-xl focus:ring-2 focus:ring-orange-500 outline-none" />
-              <textarea value={gameForm.spesifikasi} onChange={(e) => setGameForm({ ...gameForm, spesifikasi: e.target.value })} placeholder={`Detail Akun (1 baris = 1 poin)\nRank Mythical Glory\n150+ Skin\nEmblemsAll Max`} className="w-full border border-stone-700 bg-stone-900 text-stone-200 px-4 py-3 rounded-xl h-32 focus:ring-2 focus:ring-orange-500 outline-none" />
-              <textarea value={gameForm.images} onChange={(e) => setGameForm({ ...gameForm, images: e.target.value })} placeholder={`Foto Detail/Screenshot (1 URL per baris)\nhttps://example.com/screenshot1.jpg\nhttps://example.com/screenshot2.jpg`} className="w-full border border-stone-700 bg-stone-900 text-stone-200 px-4 py-3 rounded-xl h-24 focus:ring-2 focus:ring-orange-500 outline-none" />
-              <div className="flex gap-3 pt-2">
-                <button type="submit" className="bg-orange-600 text-stone-100 font-bold px-6 py-2.5 rounded-xl hover:bg-orange-500 transition">{gameForm.id ? "Update" : "Simpan"}</button>
-                <button type="button" onClick={resetGameForm} className="bg-stone-700 text-stone-300 px-6 py-2.5 rounded-xl hover:bg-stone-600 transition">Reset</button>
+          <div className="mb-8 max-w-2xl rounded-2xl border border-stone-700 border-l-4 border-l-orange-500 bg-stone-800/90 p-6 md:p-8 shadow-xl">
+            <div className="mb-6 flex items-center justify-between border-b border-stone-700 pb-3">
+              <h2 className="text-xl font-bold text-orange-500">
+                {gameForm.id ? "Edit Akun Game" : "Tambah Akun Game"}
+              </h2>
+              {gameForm.id && (
+                <span className="rounded-full border border-orange-500/40 bg-orange-500/15 px-3 py-1 text-xs font-semibold text-orange-400">
+                  Mode Edit #{gameForm.id}
+                </span>
+              )}
+            </div>
+
+            <form onSubmit={saveGame} className="space-y-5">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label className="text-sm font-semibold text-stone-300">Nama Akun</label>
+                  <input
+                    value={gameForm.nama}
+                    onChange={(e) => setGameForm({ ...gameForm, nama: e.target.value })}
+                    placeholder="Contoh: Akun ML Sultan"
+                    className="w-full rounded-xl border border-stone-700 bg-stone-900 px-4 py-2.5 text-sm text-stone-200 outline-none focus:ring-2 focus:ring-orange-500"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-sm font-semibold text-stone-300">Nama Game</label>
+                  <input
+                    value={gameForm.game}
+                    onChange={(e) => setGameForm({ ...gameForm, game: e.target.value })}
+                    placeholder="Contoh: Mobile Legends"
+                    className="w-full rounded-xl border border-stone-700 bg-stone-900 px-4 py-2.5 text-sm text-stone-200 outline-none focus:ring-2 focus:ring-orange-500"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-sm font-semibold text-stone-300">Harga per Hari (Rp)</label>
+                  <input
+                    value={gameForm.harga}
+                    onChange={(e) => setGameForm({ ...gameForm, harga: e.target.value })}
+                    placeholder="Contoh: 50000"
+                    type="number"
+                    className="w-full rounded-xl border border-stone-700 bg-stone-900 px-4 py-2.5 text-sm text-stone-200 outline-none focus:ring-2 focus:ring-orange-500"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-sm font-semibold text-stone-300">URL Gambar Utama</label>
+                  <input
+                    value={gameForm.gambar}
+                    onChange={(e) => setGameForm({ ...gameForm, gambar: e.target.value })}
+                    placeholder="https://example.com/gambar.jpg"
+                    className="w-full rounded-xl border border-stone-700 bg-stone-900 px-4 py-2.5 text-sm text-stone-200 outline-none focus:ring-2 focus:ring-orange-500"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-sm font-semibold text-stone-300">Deskripsi Singkat</label>
+                <input
+                  value={gameForm.deskripsi}
+                  onChange={(e) => setGameForm({ ...gameForm, deskripsi: e.target.value })}
+                  placeholder="Deskripsi singkat tentang akun game"
+                  className="w-full rounded-xl border border-stone-700 bg-stone-900 px-4 py-2.5 text-sm text-stone-200 outline-none focus:ring-2 focus:ring-orange-500"
+                />
+              </div>
+
+              <BulletListField
+                label="Detail Akun"
+                helperText="Tambahkan poin detail akun satu per satu."
+                items={gameForm.spesifikasi}
+                onChange={(next) => setGameForm({ ...gameForm, spesifikasi: next })}
+                draft={gameSpecDraft}
+                onDraftChange={setGameSpecDraft}
+                placeholder="Contoh: Rank Mythical Glory / 150+ Skin"
+                addButtonLabel="Tambah"
+                accent="orange"
+              />
+
+              <BulletListField
+                label="Foto Detail / Screenshot"
+                helperText="Tambahkan URL screenshot akun satu per satu."
+                items={gameForm.images}
+                onChange={(next) => setGameForm({ ...gameForm, images: next })}
+                draft={gameImageDraft}
+                onDraftChange={setGameImageDraft}
+                placeholder="https://example.com/screenshot1.jpg"
+                addButtonLabel="Tambah Foto"
+                accent="orange"
+                isImageList
+              />
+
+              <div className="flex gap-3 border-t border-stone-700/80 pt-4">
+                <button
+                  type="submit"
+                  className="rounded-xl bg-orange-600 px-6 py-2.5 font-bold text-stone-100 transition hover:bg-orange-500"
+                >
+                  {gameForm.id ? "Update Akun Game" : "Simpan Akun Game"}
+                </button>
+                <button
+                  type="button"
+                  onClick={resetGameForm}
+                  className="rounded-xl bg-stone-700 px-6 py-2.5 text-stone-300 transition hover:bg-stone-600"
+                >
+                  {gameForm.id ? "Batal Edit" : "Reset"}
+                </button>
               </div>
             </form>
           </div>

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { addItemToCart } from "../utils/cartStorage";
+import { fetchActiveBookings, findActiveBookingForItem } from "../utils/activeBookings";
 
 const API = import.meta.env.VITE_API_URL;
 
@@ -10,23 +11,32 @@ export default function VehicleDetail() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [vehicle, setVehicle] = useState(null);
+  const [activeBooking, setActiveBooking] = useState(null);
   const [loading, setLoading] = useState(true);
   const [selectedImage, setSelectedImage] = useState(0);
 
   useEffect(() => {
+    const controller = new AbortController();
     const load = async () => {
       try {
-        const res = await fetch(`${API}/api/vehicles/${id}`);
+        const [res, bookingsData] = await Promise.all([
+          fetch(`${API}/api/vehicles/${id}`, { signal: controller.signal }),
+          fetchActiveBookings(API, controller.signal),
+        ]);
         if (!res.ok) throw new Error("Not found");
         const data = await res.json();
         setVehicle(data);
+        setActiveBooking(findActiveBookingForItem(bookingsData, "vehicle", data?.id ?? id));
       } catch (err) {
-        console.error("Fetch vehicle detail error:", err);
+        if (err.name !== "AbortError") {
+          console.error("Fetch vehicle detail error:", err);
+        }
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
     load();
+    return () => controller.abort();
   }, [id]);
 
   if (loading) {
@@ -69,7 +79,10 @@ export default function VehicleDetail() {
   const spesifikasi = Array.isArray(vehicle.spesifikasi) ? vehicle.spesifikasi : [];
   const allSpecs = specs.length > 0 ? specs : spesifikasi;
 
+  const isBooked = Boolean(activeBooking);
+
   const handleSewa = () => {
+    if (isBooked) return;
     if (!user) {
       alert("Silakan login terlebih dahulu!");
       setTimeout(() => navigate("/login"), 500);
@@ -80,6 +93,7 @@ export default function VehicleDetail() {
   };
 
   const handleAddToCart = () => {
+    if (isBooked) return;
     const item = {
       item_type: "vehicle",
       item_id: vehicle.id,
@@ -118,12 +132,21 @@ export default function VehicleDetail() {
               <img
                 src={allImages[selectedImage]}
                 alt={nama}
-                className="w-full h-[350px] md:h-[420px] object-cover transition-transform duration-500 group-hover:scale-105"
+                className={
+                  isBooked
+                    ? "w-full h-[350px] md:h-[420px] object-cover grayscale opacity-70"
+                    : "w-full h-[350px] md:h-[420px] object-cover transition-transform duration-500 group-hover:scale-105"
+                }
               />
               {/* Type badge overlay */}
               <div className="absolute top-4 left-4 bg-amber-600/90 backdrop-blur-sm text-stone-900 text-sm font-bold px-4 py-1.5 rounded-full border border-amber-500/50 shadow-lg">
                 📦 {jenis}
               </div>
+              {isBooked && (
+                <div className="absolute top-4 right-4 bg-stone-950/90 backdrop-blur-sm text-stone-300 text-sm font-bold px-4 py-1.5 rounded-full border border-stone-500/60 shadow-lg">
+                  Sedang Dibooking
+                </div>
+              )}
               {/* Image counter */}
               {allImages.length > 1 && (
                 <div className="absolute bottom-4 right-4 bg-black/60 backdrop-blur-sm text-white text-xs px-3 py-1.5 rounded-full">
@@ -170,10 +193,17 @@ export default function VehicleDetail() {
                     📦 {jenis}
                   </span>
                 </div>
-                <div className="flex items-center gap-2 bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-3 py-1.5 rounded-full text-sm font-medium">
-                  <span className="w-2 h-2 bg-emerald-400 rounded-full animate-pulse" />
-                  Tersedia
-                </div>
+                {isBooked ? (
+                  <div className="flex items-center gap-2 bg-stone-700/60 text-stone-300 border border-stone-500/40 px-3 py-1.5 rounded-full text-sm font-medium">
+                    <span className="w-2 h-2 bg-stone-400 rounded-full" />
+                    Sudah Dibooking
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-3 py-1.5 rounded-full text-sm font-medium">
+                    <span className="w-2 h-2 bg-emerald-400 rounded-full animate-pulse" />
+                    Tersedia
+                  </div>
+                )}
               </div>
             </div>
 
@@ -219,20 +249,40 @@ export default function VehicleDetail() {
                 </div>
               </div>
 
+              {isBooked && (
+                <div className="mb-4 rounded-xl border border-stone-600 bg-stone-900/80 px-4 py-3 text-sm text-stone-300">
+                  Barang ini sedang dibooking oleh user lain
+                  {activeBooking?.start_date && activeBooking?.end_date
+                    ? ` (${activeBooking.start_date} s/d ${activeBooking.end_date})`
+                    : ""}
+                  {" "}dan sementara tidak dapat disewa.
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button
                   type="button"
+                  disabled={isBooked}
                   onClick={handleAddToCart}
-                  className="w-full border border-amber-500 text-amber-400 font-bold py-4 rounded-xl hover:bg-amber-500/10 transition-all text-sm active:scale-[0.98]"
+                  className={
+                    isBooked
+                      ? "w-full cursor-not-allowed border border-stone-700 bg-stone-800/80 text-stone-500 font-bold py-4 rounded-xl text-sm"
+                      : "w-full border border-amber-500 text-amber-400 font-bold py-4 rounded-xl hover:bg-amber-500/10 transition-all text-sm active:scale-[0.98]"
+                  }
                 >
-                  + Tambah ke Keranjang
+                  {isBooked ? "Tidak Tersedia" : "+ Tambah ke Keranjang"}
                 </button>
                 <button
                   type="button"
+                  disabled={isBooked}
                   onClick={handleSewa}
-                  className="w-full bg-gradient-to-r from-amber-600 to-orange-600 text-stone-900 font-bold py-4 rounded-xl hover:from-amber-500 hover:to-orange-500 transition-all shadow-[0_0_25px_rgba(217,119,6,0.3)] hover:shadow-[0_0_35px_rgba(217,119,6,0.5)] text-sm active:scale-[0.98]"
+                  className={
+                    isBooked
+                      ? "w-full cursor-not-allowed bg-stone-700 text-stone-400 font-bold py-4 rounded-xl text-sm"
+                      : "w-full bg-gradient-to-r from-amber-600 to-orange-600 text-stone-900 font-bold py-4 rounded-xl hover:from-amber-500 hover:to-orange-500 transition-all shadow-[0_0_25px_rgba(217,119,6,0.3)] hover:shadow-[0_0_35px_rgba(217,119,6,0.5)] text-sm active:scale-[0.98]"
+                  }
                 >
-                  Sewa Sekarang
+                  {isBooked ? "Sudah Dibooking" : "Sewa Sekarang"}
                 </button>
               </div>
 

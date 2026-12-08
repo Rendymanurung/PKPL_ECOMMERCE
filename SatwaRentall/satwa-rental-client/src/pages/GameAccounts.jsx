@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import GameAccountCard from "../components/GameAccountCard";
+import { fetchActiveBookings, findActiveBookingForItem } from "../utils/activeBookings";
 
 const API = (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(/\/$/, "");
 
@@ -15,6 +16,7 @@ function CatalogMessage({ children, action }) {
 
 export default function GameAccounts() {
   const [accounts, setAccounts] = useState([]);
+  const [activeBookings, setActiveBookings] = useState([]);
   const [search, setSearch] = useState("");
   const [filterGame, setFilterGame] = useState("all");
   const [loading, setLoading] = useState(true);
@@ -27,11 +29,15 @@ export default function GameAccounts() {
       setLoading(true);
       setError("");
       try {
-        const response = await fetch(`${API}/api/game-accounts`, { signal: controller.signal });
+        const [response, bookingsData] = await Promise.all([
+          fetch(`${API}/api/game-accounts`, { signal: controller.signal }),
+          fetchActiveBookings(API, controller.signal),
+        ]);
         if (!response.ok) throw new Error(`Server merespons dengan status ${response.status}`);
         const data = await response.json();
         if (!Array.isArray(data)) throw new Error("Format data akun game tidak sesuai.");
         setAccounts(data.filter(Boolean));
+        setActiveBookings(bookingsData);
       } catch (err) {
         if (err.name !== "AbortError") {
           console.error("Fetch game accounts error:", err);
@@ -113,7 +119,13 @@ export default function GameAccounts() {
           {!loading && error && <CatalogMessage>{error}<button onClick={() => window.location.reload()} className="mt-4 rounded-lg bg-amber-600 px-5 py-2 font-semibold text-stone-950 hover:bg-amber-500">Coba lagi</button></CatalogMessage>}
           {!loading && !error && accounts.length === 0 && <CatalogMessage>Belum ada akun game yang tersedia.</CatalogMessage>}
           {!loading && !error && accounts.length > 0 && filteredAccounts.length === 0 && <CatalogMessage>Akun game tidak ditemukan. Coba kata kunci atau filter lain.<button onClick={resetFilters} className="mt-4 rounded-lg bg-amber-600 px-5 py-2 font-semibold text-stone-950 hover:bg-amber-500">Hapus filter</button></CatalogMessage>}
-          {!loading && !error && filteredAccounts.map((account) => <GameAccountCard key={account.id} account={account} />)}
+          {!loading && !error && filteredAccounts.map((account) => (
+            <GameAccountCard
+              key={account.id}
+              account={account}
+              activeBooking={findActiveBookingForItem(activeBookings, "game_account", account.id)}
+            />
+          ))}
         </section>
       </main>
 

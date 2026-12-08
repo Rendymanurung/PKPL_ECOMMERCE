@@ -307,18 +307,21 @@ export function getActiveBookingsHandler(supabaseClient = supabase) {
       // ambil booking yang sedang 'booked' atau 'active'
       const { data, error } = await supabaseClient
         .from("bookings")
-        .select("id, booking_code, user_id, vehicle_id, game_account_id, start_date, end_date, total_price, booking_status")
+        .select("id, booking_code, user_id, vehicle_id, game_account_id, start_date, end_date, total_price, booking_status, payment_status")
         .in("booking_status", ["booked", "active"])
         .order("start_date", { ascending: true })
-        .limit(20);
+        .limit(200);
 
       if (error) return res.status(400).json({ msg: error.message });
 
-      const enriched = await enrichBookings(supabaseClient, data, { includeUsers: true });
+      const activeRows = (data || []).filter((r) => r.payment_status !== "failed");
+      const enriched = await enrichBookings(supabaseClient, activeRows, { includeUsers: true });
       // kembalikan minimal fields (aman untuk publik)
       const publicData = enriched.map((r) => ({
         id: r.id,
         booking_code: r.booking_code,
+        vehicle_id: r.vehicle_id,
+        game_account_id: r.game_account_id,
         start_date: r.start_date,
         end_date: r.end_date,
         booking_status: r.booking_status,

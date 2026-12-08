@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import VehicleCard from "../components/VehicleCard";
+import { fetchActiveBookings, findActiveBookingForItem } from "../utils/activeBookings";
 
 const API = (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(/\/$/, "");
 
@@ -15,6 +16,7 @@ function CatalogMessage({ children, action }) {
 
 export default function Vehicles() {
   const [vehicles, setVehicles] = useState([]);
+  const [activeBookings, setActiveBookings] = useState([]);
   const [search, setSearch] = useState("");
   const [filterType, setFilterType] = useState("all");
   const [loading, setLoading] = useState(true);
@@ -27,12 +29,16 @@ export default function Vehicles() {
       setLoading(true);
       setError("");
       try {
-        const response = await fetch(`${API}/api/vehicles`, { signal: controller.signal });
+        const [response, bookingsData] = await Promise.all([
+          fetch(`${API}/api/vehicles`, { signal: controller.signal }),
+          fetchActiveBookings(API, controller.signal),
+        ]);
         if (!response.ok) throw new Error(`Server merespons dengan status ${response.status}`);
 
         const data = await response.json();
         if (!Array.isArray(data)) throw new Error("Format data katalog kendaraan tidak sesuai.");
         setVehicles(data.filter(Boolean));
+        setActiveBookings(bookingsData);
       } catch (err) {
         if (err.name !== "AbortError") {
           console.error("Fetch vehicle error:", err);
@@ -118,7 +124,13 @@ export default function Vehicles() {
           {!loading && error && <CatalogMessage>{error}<button onClick={() => window.location.reload()} className="mt-4 rounded-lg bg-amber-600 px-5 py-2 font-semibold text-stone-950 hover:bg-amber-500">Coba lagi</button></CatalogMessage>}
           {!loading && !error && vehicles.length === 0 && <CatalogMessage>Belum ada kendaraan yang tersedia.</CatalogMessage>}
           {!loading && !error && vehicles.length > 0 && filteredVehicles.length === 0 && <CatalogMessage>Data kendaraan tidak ditemukan. Coba kata kunci atau filter lain.<button onClick={resetFilters} className="mt-4 rounded-lg bg-amber-600 px-5 py-2 font-semibold text-stone-950 hover:bg-amber-500">Hapus filter</button></CatalogMessage>}
-          {!loading && !error && filteredVehicles.map((vehicle) => <VehicleCard key={vehicle.id} v={vehicle} />)}
+          {!loading && !error && filteredVehicles.map((vehicle) => (
+            <VehicleCard
+              key={vehicle.id}
+              v={vehicle}
+              activeBooking={findActiveBookingForItem(activeBookings, "vehicle", vehicle.id)}
+            />
+          ))}
         </section>
       </main>
 

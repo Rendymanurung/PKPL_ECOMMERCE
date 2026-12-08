@@ -63,6 +63,16 @@ export function formatMonthYear(year, monthIndex) {
 }
 
 /**
+ * Menambahkan sejumlah hari ke string YYYY-MM-DD dan mengembalikan YYYY-MM-DD.
+ */
+export function addDays(isoDate, daysToAdd) {
+  const parsed = parseIsoDate(isoDate);
+  if (!parsed || !Number.isFinite(Number(daysToAdd))) return "";
+  const next = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate() + Number(daysToAdd));
+  return toIsoDate(next.getFullYear(), next.getMonth(), next.getDate());
+}
+
+/**
  * Menghitung durasi sewa inklusif (dalam hari) antara startDate dan endDate.
  */
 export function countRentalDays(startDate, endDate) {
