@@ -9,25 +9,28 @@ import gameAccountRoutes from "./routes/gameAccountRoutes.js";
 
 const app = express();
 
-// FULL CORS FIX (update: include PATCH & common headers)
+const allowedOrigins = [
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+  "https://satwa-rental.vercel.app",
+  "https://satwarental.vercel.app",
+];
+
 const corsOptions = {
-  origin: [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-    "https://satwa-rental.vercel.app",
-    "https://satwarental.vercel.app",
-  ],
+  origin: (origin, callback) => {
+    // Izinkan request tanpa origin (akses langsung/Postman) atau yang terdaftar
+    if (!origin || allowedOrigins.includes(origin)) {
+      callback(null, true);
+    } else {
+      callback(new Error(`Origin ${origin} tidak diizinkan oleh CORS`));
+    }
+  },
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization", "Accept", "X-Requested-With"],
   credentials: true,
 };
 
-// apply cors middleware
 app.use(cors(corsOptions));
-
-// handle preflight for all routes (safety)
-app.options("/*", cors(corsOptions));
-
+app.options(/.*/, cors(corsOptions)); // aman untuk Express 4 maupun Express 5
 
 app.use(express.json());
 
@@ -41,19 +44,10 @@ app.use("/api/users", userRoutes);
 app.use("/api/bookings", bookingRoutes);
 app.use("/api/game-accounts", gameAccountRoutes);
 
-// Vercel Handler
-export default function handler(req, res) {
-  return app(req, res);
-}
-// Only run local server if not on Vercel
-if (process.env.NODE_ENV !== "production") {
+// Hanya jalankan app.listen saat di lokal
+if (!process.env.VERCEL) {
   const PORT = process.env.PORT || 5000;
-  app.listen(PORT, () => console.log(`🚀 Local API running at http://localhost:${PORT}`));
+  app.listen(PORT, () => console.log(`Local API running at http://localhost:${PORT}`));
 }
 
-
-export const config = {
-  api: {
-    bodyParser: false,
-  },
-};
+export default app;
