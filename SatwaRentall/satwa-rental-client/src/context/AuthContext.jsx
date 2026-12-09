@@ -1,7 +1,26 @@
-import { createContext, useContext, useState, useEffect } from "react";
+import { createContext, useContext, useState, useEffect, useCallback } from "react";
 
 import { API_BASE_URL as API } from "../api";
 import { claimGuestCart } from "../utils/cartStorage";
+
+function isTokenExpired(token) {
+  if (!token || typeof token !== "string") return true;
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  try {
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const jsonPayload = decodeURIComponent(
+      atob(base64)
+        .split("")
+        .map((c) => `%${`00${c.charCodeAt(0).toString(16)}`.slice(-2)}`)
+        .join("")
+    );
+    const payload = JSON.parse(jsonPayload);
+    return typeof payload.exp === "number" && Date.now() >= payload.exp * 1000;
+  } catch {
+    return false;
+  }
+}
 
 function restoreCart(userId) {
   try {
@@ -24,10 +43,15 @@ export function AuthProvider({ children }) {
 
     if (savedToken && savedUser) {
       try {
-        const restoredUser = JSON.parse(savedUser);
-        restoreCart(restoredUser.id);
-        setToken(savedToken);
-        setUser(restoredUser);
+        if (isTokenExpired(savedToken)) {
+          localStorage.removeItem("token");
+          localStorage.removeItem("user");
+        } else {
+          const restoredUser = JSON.parse(savedUser);
+          restoreCart(restoredUser.id);
+          setToken(savedToken);
+          setUser(restoredUser);
+        }
       } catch (error) {
         console.error("Failed to restore saved session:", error);
         localStorage.removeItem("token");
@@ -83,12 +107,12 @@ export function AuthProvider({ children }) {
     }
   }
 
-  function logout() {
+  const logout = useCallback(() => {
     localStorage.removeItem("token");
     localStorage.removeItem("user");
     setUser(null);
     setToken(null);
-  }
+  }, []);
 
   return (
     <AuthContext.Provider value={{ user, token, authLoading, login, logout, register }}>

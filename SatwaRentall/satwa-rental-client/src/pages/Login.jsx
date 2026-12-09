@@ -1,10 +1,12 @@
 import React, { useState } from "react";
 import { useAuth } from "../context/AuthContext";
-import { useNavigate, Link } from "react-router-dom";
+import { useLocation, useNavigate, Link } from "react-router-dom";
 
 export default function Login() {
   const { login } = useAuth();
   const nav = useNavigate();
+  const location = useLocation();
+  const sessionExpired = Boolean(location.state?.sessionExpired);
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -38,6 +40,12 @@ export default function Login() {
         <h2 className="text-3xl font-extrabold text-center text-amber-500 mb-8">
           Login Akun
         </h2>
+
+        {sessionExpired && !message && (
+          <p className="mb-5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-center text-sm text-amber-300">
+            Sesi login kamu sudah kedaluwarsa. Silakan login kembali untuk melanjutkan.
+          </p>
+        )}
 
         <form onSubmit={onSubmit} className="space-y-6">
           <div>

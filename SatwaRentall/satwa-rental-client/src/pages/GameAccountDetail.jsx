@@ -167,7 +167,7 @@ export default function GameAccountDetail() {
   return (
     <div className="min-h-screen bg-[#0a0a0a] text-white">
       {/* ─── Top bar ─── */}
-      <div className="sticky top-0 z-50 bg-[#0a0a0a]/90 backdrop-blur-md border-b border-white/5">
+      <div className="relative z-30 bg-[#0a0a0a]/90 backdrop-blur-md border-b border-white/5">
         <div className="max-w-[1600px] mx-auto px-4 py-3 flex items-center justify-between">
           <Link
             to="/game-accounts"

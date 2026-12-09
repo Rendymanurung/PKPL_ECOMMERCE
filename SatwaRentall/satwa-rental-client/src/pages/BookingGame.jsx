@@ -12,7 +12,7 @@ export default function BookingGame() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
-  const { token, user } = useAuth();
+  const { token, user, logout } = useAuth();
 
   const presetDays = useMemo(() => {
     const fromQuery = Number(searchParams.get("days"));
@@ -140,6 +140,11 @@ export default function BookingGame() {
       });
 
       const data = await response.json();
+      if (response.status === 401) {
+        logout();
+        navigate("/login", { replace: true, state: { sessionExpired: true } });
+        return;
+      }
       if (!response.ok) throw new Error(data.msg || "Gagal membuat pemesanan.");
       if (!data.booking?.id) throw new Error("Pemesanan berhasil dikirim, tetapi ID booking tidak ditemukan.");
 

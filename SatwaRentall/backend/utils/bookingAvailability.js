@@ -4,7 +4,7 @@
  * serta perhitungan total_price sisi server.
  */
 
-export const ACTIVE_BOOKING_STATUSES = ["booked", "active"];
+export const ACTIVE_BOOKING_STATUSES = ["booked", "active", "return_requested"];
 
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -299,5 +299,49 @@ export async function checkItemAvailability(
     maxStock,
     bookedCount: conflicts.length,
     remainingStock: maxStock - conflicts.length,
+  };
+}
+
+/**
+ * Menghitung ringkasan status pengembalian, keterlambatan (hari), dan estimasi denda keterlambatan.
+ */
+export function computeReturnSummary(booking, options = {}) {
+  const { today = getTodayDateWIB() } = options;
+  const bookingStatus = String(booking?.booking_status || "booked").toLowerCase();
+  const paymentStatus = String(booking?.payment_status || "pending").toLowerCase();
+
+  const dailyRate = Number(
+    booking?.vehicles?.price_per_day ?? booking?.game_accounts?.price_per_day ?? 0
+  );
+  const endDate = isValidIsoDate(booking?.end_date) ? booking.end_date : null;
+  const referenceDate =
+    bookingStatus === "completed" && typeof booking?.returned_at === "string"
+      ? booking.returned_at.slice(0, 10)
+      : bookingStatus === "completed" || bookingStatus === "cancelled"
+        ? null
+        : today;
+
+  let lateDays = 0;
+  if (endDate && referenceDate && isValidIsoDate(referenceDate) && referenceDate > endDate) {
+    const endUtc = Date.parse(`${endDate}T00:00:00Z`);
+    const refUtc = Date.parse(`${referenceDate}T00:00:00Z`);
+    lateDays = Math.max(0, Math.round((refUtc - endUtc) / 86400000));
+  }
+
+  const estimatedLateFee =
+    booking?.late_fee != null
+      ? Number(booking.late_fee) || 0
+      : lateDays > 0 && Number.isFinite(dailyRate) && dailyRate > 0
+        ? lateDays * dailyRate
+        : 0;
+
+  return {
+    is_late: lateDays > 0,
+    late_days: lateDays,
+    estimated_late_fee: estimatedLateFee,
+    damage_fee: Number(booking?.damage_fee || 0),
+    can_request_return:
+      paymentStatus === "paid" && ["booked", "active"].includes(bookingStatus),
+    can_cancel: paymentStatus === "pending" && bookingStatus === "booked",
   };
 }

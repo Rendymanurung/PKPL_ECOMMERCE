@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { useAuth } from "../context/AuthContext";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { API_BASE_URL as API } from "../api";
+import { getBookingStatusMeta, getPaymentStatusMeta } from "../utils/bookingStatus";
 
 export default function Profile() {
-  const { user, token } = useAuth();
+  const { user, token, logout } = useAuth();
+  const navigate = useNavigate();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -14,6 +16,11 @@ export default function Profile() {
         const res = await fetch(`${API}/api/bookings/me`, {
           headers: { Authorization: `Bearer ${token}` },
         });
+        if (res.status === 401) {
+          logout();
+          navigate("/login", { replace: true, state: { sessionExpired: true } });
+          return;
+        }
         const data = await res.json();
         setOrders(Array.isArray(data) ? data : []);
       } catch (err) {
@@ -24,7 +31,7 @@ export default function Profile() {
     };
     if (token) loadOrders();
     else setLoading(false);
-  }, [token]);
+  }, [token, logout, navigate]);
 
   const totalBookings = orders.length;
   const totalSpent = orders.reduce(
@@ -32,7 +39,7 @@ export default function Profile() {
     0
   );
   const activeBookings = orders.filter(
-    (o) => o.booking_status === "booked" || o.booking_status === "active"
+    (o) => ["booked", "active", "return_requested"].includes(o.booking_status)
   ).length;
 
   const statusColor = {
@@ -41,6 +48,7 @@ export default function Profile() {
     failed: "bg-red-100 text-red-800",
     booked: "bg-blue-100 text-blue-800",
     active: "bg-indigo-100 text-indigo-800",
+    return_requested: "bg-orange-100 text-orange-800",
     completed: "bg-green-100 text-green-800",
     cancelled: "bg-gray-100 text-gray-800",
   };
@@ -201,17 +209,17 @@ export default function Profile() {
                   <div className="flex gap-2">
                     <span
                       className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                        statusColor[b.payment_status] || "bg-gray-100"
+                        statusColor[b.payment_status] || "bg-gray-100 text-gray-800"
                       }`}
                     >
-                      {b.payment_status}
+                      {getPaymentStatusMeta(b.payment_status).label}
                     </span>
                     <span
                       className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                        statusColor[b.booking_status] || "bg-gray-100"
+                        statusColor[b.booking_status] || "bg-gray-100 text-gray-800"
                       }`}
                     >
-                      {b.booking_status}
+                      {getBookingStatusMeta(b.booking_status).label}
                     </span>
                   </div>
                 </div>

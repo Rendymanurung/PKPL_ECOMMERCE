@@ -3,6 +3,14 @@ import { useAuth } from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
 import BulletListField from "../components/BulletListField.jsx";
 import { API_BASE_URL as API } from "../api";
+import {
+  formatDateTime,
+  formatRupiah,
+  getBookingStatusMeta,
+  getPaymentStatusMeta,
+  getReturnConditionLabel,
+  RETURN_CONDITION_OPTIONS,
+} from "../utils/bookingStatus";
 
 export default function Admin() {
   const { user, token, logout } = useAuth();
@@ -55,6 +63,13 @@ export default function Admin() {
   const [lastUpdated, setLastUpdated] = useState(null);
   const [verifying, setVerifying] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [logFilter, setLogFilter] = useState("all");
+  const [inspectTarget, setInspectTarget] = useState(null);
+  const [inspectCondition, setInspectCondition] = useState("good");
+  const [inspectDamageFee, setInspectDamageFee] = useState("0");
+  const [inspectNote, setInspectNote] = useState("");
+  const [inspectSubmitting, setInspectSubmitting] = useState(false);
+  const [inspectError, setInspectError] = useState("");
   const verificationLock = useRef(false);
 
   // ==========================
@@ -87,6 +102,11 @@ export default function Admin() {
         headers: { Authorization: `Bearer ${token}` },
         signal
       });
+      if (res.status === 401) {
+        logout();
+        nav("/login", { replace: true, state: { sessionExpired: true } });
+        return;
+      }
       if (!res.ok) throw new Error(`Failed load logs: ${res.status}`);
       const data = await res.json();
       if (!Array.isArray(data)) throw new Error("Invalid booking data");
@@ -355,8 +375,102 @@ export default function Admin() {
     }
   };
 
+  const updateBookingStatus = async (bookingId, bookingStatus, extraPayload = {}) => {
+    if (verificationLock.current || logsError || !token || user?.role !== "admin") return false;
+    verificationLock.current = true;
+    setVerifying(bookingId);
+    try {
+      const res = await fetch(`${API}/api/bookings/${bookingId}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ booking_status: bookingStatus, ...extraPayload }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(data.msg || "Gagal memperbarui status pesanan.");
+        return false;
+      }
+      setRefreshKey((key) => key + 1);
+      alert(data.msg || "Status pesanan berhasil diperbarui.");
+      return true;
+    } catch (err) {
+      console.error("updateBookingStatus error:", err);
+      alert("Server error saat memperbarui status pesanan.");
+      return false;
+    } finally {
+      verificationLock.current = false;
+      setVerifying(null);
+    }
+  };
+
+  const handleStartRental = async (bookingId) => {
+    if (!confirm("Tandai barang/akun sudah diserahkan kepada penyewa (status Sedang Disewa)?")) return;
+    await updateBookingStatus(bookingId, "active");
+  };
+
+  const handleRejectReturn = async (bookingId) => {
+    const reason = window.prompt(
+      "Alasan menolak pengajuan pengembalian (opsional):",
+      "Barang belum diterima di lokasi pengembalian"
+    );
+    if (reason === null) return;
+    await updateBookingStatus(bookingId, "active", { return_note: reason.trim() });
+  };
+
+  const handleCancelOrder = async (bookingId) => {
+    if (!confirm("Batalkan pesanan ini? Item akan langsung tersedia kembali di katalog.")) return;
+    await updateBookingStatus(bookingId, "cancelled");
+  };
+
+  const openInspectModal = (booking) => {
+    setInspectTarget(booking);
+    setInspectCondition(booking.return_condition || "good");
+    setInspectDamageFee(String(booking.return_summary?.damage_fee ?? booking.damage_fee ?? 0));
+    setInspectNote(booking.return_note || "");
+    setInspectError("");
+  };
+
+  const handleConfirmReturn = async (event) => {
+    event.preventDefault();
+    if (!inspectTarget) return;
+    const numericDamage = Number(inspectDamageFee || 0);
+    if (!Number.isFinite(numericDamage) || numericDamage < 0) {
+      setInspectError("Biaya kerusakan harus berupa angka >= 0.");
+      return;
+    }
+    setInspectError("");
+    setInspectSubmitting(true);
+    const ok = await updateBookingStatus(inspectTarget.id, "completed", {
+      return_condition: inspectCondition,
+      return_note: inspectNote.trim(),
+      damage_fee: Math.round(numericDamage),
+    });
+    setInspectSubmitting(false);
+    if (ok) {
+      setInspectTarget(null);
+    }
+  };
+
+  const logCounts = {
+    all: logs.length,
+    pending_pay: logs.filter((l) => l.payment_status === "pending" && l.booking_status === "booked").length,
+    ongoing: logs.filter((l) => l.payment_status === "paid" && ["booked", "active"].includes(l.booking_status)).length,
+    return_requested: logs.filter((l) => l.booking_status === "return_requested").length,
+    completed: logs.filter((l) => l.booking_status === "completed").length,
+  };
+
+  const filteredLogs = logs.filter((l) => {
+    if (logFilter === "pending_pay") return l.payment_status === "pending" && l.booking_status === "booked";
+    if (logFilter === "ongoing") return l.payment_status === "paid" && ["booked", "active"].includes(l.booking_status);
+    if (logFilter === "return_requested") return l.booking_status === "return_requested";
+    if (logFilter === "completed") return l.booking_status === "completed";
+    return true;
+  });
+
   const statusClass = (status) => {
     if (["paid", "completed"].includes(status)) return "bg-emerald-500/20 text-emerald-400";
+    if (status === "active") return "bg-sky-500/20 text-sky-300";
+    if (status === "return_requested") return "bg-orange-500/20 text-orange-300";
     if (["pending", "booked"].includes(status)) return "bg-amber-500/20 text-amber-400";
     if (["failed", "cancelled", "expired"].includes(status)) return "bg-red-500/20 text-red-400";
     return "bg-stone-700 text-stone-300";
@@ -679,50 +793,216 @@ export default function Admin() {
         <>
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
-              <h2 className="text-xl font-bold text-amber-500">Log Transaksi</h2>
+              <h2 className="text-xl font-bold text-amber-500">Log Transaksi & Pengembalian</h2>
               <p className="text-xs text-stone-400 mt-1">Pembaruan otomatis setiap 5 detik setelah request selesai.</p>
               <p className="text-xs text-stone-400">Terakhir berhasil: {lastUpdated ? lastUpdated.toLocaleTimeString("id-ID") : "Belum ada"}</p>
             </div>
             <button type="button" disabled={loadingLogs || verifying !== null} onClick={() => setRefreshKey((key) => key + 1)} className="px-4 py-2 bg-stone-700 rounded-lg hover:bg-stone-600 disabled:opacity-50">{loadingLogs ? "Memuat..." : "Refresh"}</button>
           </div>
+
+          <div className="mb-4 flex flex-wrap gap-2">
+            {[
+              { key: "all", label: "Semua" },
+              { key: "pending_pay", label: "Menunggu Bayar" },
+              { key: "ongoing", label: "Siap / Sedang Disewa" },
+              { key: "return_requested", label: "Pengajuan Kembali" },
+              { key: "completed", label: "Selesai" },
+            ].map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setLogFilter(tab.key)}
+                className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+                  logFilter === tab.key
+                    ? "border-emerald-500 bg-emerald-600 text-white"
+                    : "border-stone-700 bg-stone-800 text-stone-300 hover:border-stone-500"
+                }`}
+              >
+                <span>{tab.label}</span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-xs ${
+                    tab.key === "return_requested" && logCounts.return_requested > 0
+                      ? "bg-orange-500 text-stone-950 font-bold"
+                      : "bg-stone-900/60 text-stone-300"
+                  }`}
+                >
+                  {logCounts[tab.key]}
+                </span>
+              </button>
+            ))}
+          </div>
+
           <div className="bg-stone-800 p-6 shadow-xl border border-stone-700 rounded-2xl">
             {loadingLogs && <p className="text-stone-400">Memuat log...</p>}
             {logsError && <p role="alert" className="mb-4 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-red-400">{logsError}{logs.length > 0 ? " Data terakhir mungkin sudah tidak terbaru." : ""}</p>}
-            {!loadingLogs && !logsError && lastUpdated && logs.length === 0 && <p className="text-stone-400">Tidak ada transaksi.</p>}
+            {!loadingLogs && !logsError && lastUpdated && filteredLogs.length === 0 && (
+              <p className="text-stone-400">Tidak ada transaksi pada filter ini.</p>
+            )}
 
-            {logs.map((l) => (
-              <div key={l.id} className="border-b border-stone-700 py-4 flex flex-col md:flex-row md:items-center md:justify-between">
-                <div>
-                  <div className="flex items-baseline gap-3 mb-1">
-                    <h3 className="font-bold text-stone-100">
-                      {l.vehicles?.name || l.game_accounts?.name || "— Item"}
-                    </h3>
-                    {l.game_accounts?.name && (
-                      <span className="text-xs bg-orange-500/20 text-orange-400 border border-orange-500/30 px-2 py-0.5 rounded-full font-bold">Akun Game</span>
+            {filteredLogs.map((l) => {
+              const paymentMeta = getPaymentStatusMeta(l.payment_status);
+              const bookingMeta = getBookingStatusMeta(l.booking_status);
+              const summary = l.return_summary || {};
+              return (
+                <div key={l.id} className="border-b border-stone-700 py-5 last:border-0 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-baseline gap-2.5">
+                      <h3 className="font-bold text-stone-100">
+                        {l.vehicles?.name || l.game_accounts?.name || "— Item"}
+                      </h3>
+                      {(l.game_accounts?.name || l.game_account_id) && (
+                        <span className="text-xs bg-orange-500/20 text-orange-400 border border-orange-500/30 px-2 py-0.5 rounded-full font-bold">Akun Game</span>
+                      )}
+                      {(l.vehicles?.name || l.vehicle_id != null) && (
+                        <span className="text-xs bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded-full font-bold">📦 Barang</span>
+                      )}
+                      <span className="text-xs text-stone-500 font-mono">({l.booking_code})</span>
+                    </div>
+                    <p className="text-sm text-stone-400">{l.start_date} → {l.end_date}</p>
+                    <p className="text-sm text-amber-500 font-bold">{formatRupiah(l.total_price)}</p>
+                    <p className="text-sm text-stone-400 flex flex-wrap items-center gap-2">
+                      <span>Pembayaran: <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${statusClass(l.payment_status)}`}>{paymentMeta.label}</span></span>
+                      <span>Status: <span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${statusClass(l.booking_status)}`}>{bookingMeta.label}</span></span>
+                    </p>
+                    <p className="text-sm text-stone-400">Pelanggan: <span className="font-semibold text-stone-200">{l.users?.username || l.users?.email || "Anon"}</span> ({l.users?.email || "-"})</p>
+                    {(l.pickup_location || l.dropoff_location) && (
+                      <p className="text-xs text-stone-400">
+                        {l.pickup_location && <span>Ambil: <span className="text-stone-300">{l.pickup_location}</span></span>}
+                        {l.pickup_location && l.dropoff_location && " · "}
+                        {l.dropoff_location && <span>Kembali: <span className="text-stone-300">{l.dropoff_location}</span></span>}
+                      </p>
                     )}
-                    {l.vehicles?.name && (
-                      <span className="text-xs bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded-full font-bold">📦 Barang</span>
+                    {summary.is_late && !["completed", "cancelled"].includes(l.booking_status) && (
+                      <p className="text-xs font-semibold text-red-300">
+                        Terlambat {summary.late_days} hari (estimasi denda {formatRupiah(summary.estimated_late_fee)})
+                      </p>
                     )}
-                    <span className="text-xs text-stone-500">({l.booking_code})</span>
+                    {(l.return_condition || l.return_note || l.booking_status === "return_requested" || l.booking_status === "completed") && (
+                      <div className="mt-2 rounded-xl border border-stone-700 bg-stone-900/70 p-3 text-xs text-stone-300 space-y-1">
+                        {l.return_condition && (
+                          <p><span className="text-stone-500">Kondisi Kembali:</span> {getReturnConditionLabel(l.return_condition)}</p>
+                        )}
+                        {l.return_note && (
+                          <p><span className="text-stone-500">Catatan:</span> {l.return_note}</p>
+                        )}
+                        <p><span className="text-stone-500">Update:</span> {formatDateTime(l.returned_at || l.return_requested_at || l.updated_at)}</p>
+                      </div>
+                    )}
                   </div>
-                  <p className="text-sm text-stone-400">{l.start_date} → {l.end_date}</p>
-                  <p className="text-sm text-amber-500 font-bold mt-1">Rp {Number(l.total_price).toLocaleString()}</p>
-                  <p className="text-sm text-stone-400 mt-1">Pembayaran: <span className={`px-2 py-1 rounded-full font-semibold ${statusClass(l.payment_status)}`}>{l.payment_status || "-"}</span> — Status: <span className={`px-2 py-1 rounded-full font-semibold ${statusClass(l.booking_status)}`}>{l.booking_status || "-"}</span></p>
-                  <p className="text-sm text-stone-400">Pelanggan: <span className="font-semibold text-stone-200">{l.users?.username || l.users?.email || "Anon"}</span></p>
-                  <p className="text-xs text-stone-500">Email: {l.users?.email || "-"}</p>
-                </div>
 
-                <div className="mt-4 md:mt-0 flex gap-2">
-                  {l.payment_status === "pending" && !["cancelled", "completed", "expired"].includes(l.booking_status) && (
-                    <button type="button" disabled={verifying !== null || loadingLogs || Boolean(logsError)} onClick={() => markPaid(l.id)} className="px-4 py-2 bg-emerald-600/20 text-emerald-400 border border-emerald-500/50 rounded-lg hover:bg-emerald-600 hover:text-white transition font-medium text-sm disabled:opacity-50">{verifying === l.id ? "Memverifikasi..." : "Tandai Lunas"}</button>
-                  )}
-                  {l.payment_status === "paid" && <span className="text-emerald-400 text-sm font-semibold">Pembayaran Lunas</span>}
-                  {l.payment_status === "paid" && l.booking_status === "booked" && <button type="button" disabled title="Menunggu dukungan endpoint status pesanan" className="px-4 py-2 bg-stone-700 text-stone-400 rounded-lg text-sm opacity-60">Tandai Selesai</button>}
+                  <div className="flex flex-wrap gap-2">
+                    {l.payment_status === "pending" && l.booking_status === "booked" && (
+                      <>
+                        <button type="button" disabled={verifying !== null || loadingLogs || Boolean(logsError)} onClick={() => markPaid(l.id)} className="px-4 py-2 bg-emerald-600/20 text-emerald-400 border border-emerald-500/50 rounded-lg hover:bg-emerald-600 hover:text-white transition font-medium text-sm disabled:opacity-50">{verifying === l.id ? "Memverifikasi..." : "Tandai Lunas"}</button>
+                        <button type="button" disabled={verifying !== null || loadingLogs || Boolean(logsError)} onClick={() => handleCancelOrder(l.id)} className="px-4 py-2 bg-red-500/15 text-red-300 border border-red-500/40 rounded-lg hover:bg-red-600 hover:text-white transition font-medium text-sm disabled:opacity-50">Batalkan</button>
+                      </>
+                    )}
+                    {l.payment_status === "paid" && l.booking_status === "booked" && (
+                      <>
+                        <button type="button" disabled={verifying !== null || loadingLogs || Boolean(logsError)} onClick={() => handleStartRental(l.id)} className="px-4 py-2 bg-sky-500/20 text-sky-300 border border-sky-500/40 rounded-lg hover:bg-sky-600 hover:text-white transition font-medium text-sm disabled:opacity-50">Mulai Sewa</button>
+                        <button type="button" disabled={verifying !== null || loadingLogs || Boolean(logsError)} onClick={() => openInspectModal(l)} className="px-4 py-2 bg-amber-500 text-stone-950 rounded-lg hover:bg-amber-400 transition font-bold text-sm disabled:opacity-50">Konfirmasi Selesai</button>
+                      </>
+                    )}
+                    {l.payment_status === "paid" && l.booking_status === "active" && (
+                      <button type="button" disabled={verifying !== null || loadingLogs || Boolean(logsError)} onClick={() => openInspectModal(l)} className="px-4 py-2 bg-amber-500 text-stone-950 rounded-lg hover:bg-amber-400 transition font-bold text-sm disabled:opacity-50">Konfirmasi Pengembalian</button>
+                    )}
+                    {l.booking_status === "return_requested" && (
+                      <>
+                        <button type="button" disabled={verifying !== null || loadingLogs || Boolean(logsError)} onClick={() => openInspectModal(l)} className="px-4 py-2 bg-emerald-500 text-stone-950 rounded-lg hover:bg-emerald-400 transition font-bold text-sm disabled:opacity-50">Verifikasi & Selesaikan</button>
+                        <button type="button" disabled={verifying !== null || loadingLogs || Boolean(logsError)} onClick={() => handleRejectReturn(l.id)} className="px-4 py-2 bg-red-500/15 text-red-300 border border-red-500/40 rounded-lg hover:bg-red-600 hover:text-white transition font-medium text-sm disabled:opacity-50">Belum Diterima</button>
+                      </>
+                    )}
+                    {l.booking_status === "completed" && (
+                      <span className="px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold">✓ Pengembalian Selesai</span>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </>
+      )}
+
+      {/* ===== MODAL VERIFIKASI PENGEMBALIAN ADMIN ===== */}
+      {inspectTarget && (
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-stone-700 bg-stone-900 p-6 shadow-2xl">
+            <h3 className="text-lg font-bold text-white">Verifikasi Pengembalian</h3>
+            <p className="mt-1 text-sm text-stone-400">
+              {inspectTarget.vehicles?.name || inspectTarget.game_accounts?.name} ({inspectTarget.booking_code})
+            </p>
+            {inspectTarget.return_summary?.is_late && (
+              <p className="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-200">
+                Terlambat {inspectTarget.return_summary.late_days} hari · Estimasi denda:{" "}
+                <strong>{formatRupiah(inspectTarget.return_summary.estimated_late_fee)}</strong>
+              </p>
+            )}
+
+            <form onSubmit={handleConfirmReturn} className="mt-4 space-y-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-stone-400">
+                  Hasil Pemeriksaan Kondisi
+                </label>
+                <select
+                  value={inspectCondition}
+                  onChange={(e) => setInspectCondition(e.target.value)}
+                  className="w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2.5 text-sm text-stone-100 outline-none focus:border-amber-500"
+                >
+                  {RETURN_CONDITION_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-stone-400">
+                  Biaya Kerusakan / Tambahan (Rp)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={inspectDamageFee}
+                  onChange={(e) => setInspectDamageFee(e.target.value)}
+                  className="w-full rounded-xl border border-stone-700 bg-stone-950 px-3 py-2.5 text-sm text-stone-100 outline-none focus:border-amber-500"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-stone-400">
+                  Catatan Admin
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={500}
+                  value={inspectNote}
+                  onChange={(e) => setInspectNote(e.target.value)}
+                  placeholder="Catatan kondisi barang/akun saat diterima kembali"
+                  className="w-full rounded-xl border border-stone-700 bg-stone-950 p-3 text-sm text-stone-100 outline-none focus:border-amber-500"
+                />
+              </div>
+
+              {inspectError && <p role="alert" className="text-xs text-red-300">{inspectError}</p>}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={inspectSubmitting}
+                  onClick={() => setInspectTarget(null)}
+                  className="rounded-xl border border-stone-700 px-4 py-2 text-sm text-stone-300 hover:border-stone-500"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={inspectSubmitting}
+                  className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-bold text-stone-950 hover:bg-emerald-400 disabled:opacity-60"
+                >
+                  {inspectSubmitting ? "Menyimpan..." : "Konfirmasi Selesai"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

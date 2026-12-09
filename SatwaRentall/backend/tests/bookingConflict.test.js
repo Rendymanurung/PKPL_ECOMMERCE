@@ -7,6 +7,7 @@ import {
   isDateRangeOverlap,
   findBatchSelfConflicts,
   checkItemAvailability,
+  computeReturnSummary,
 } from "../utils/bookingAvailability.js";
 import {
   createBookingHandler,
@@ -14,6 +15,9 @@ import {
   getMyBookingsHandler,
   getAllBookingsHandler,
   markPaidHandler,
+  requestReturnHandler,
+  updateBookingStatusHandler,
+  cancelMyBookingHandler,
   getActiveBookingsHandler,
 } from "../controllers/bookingController.js";
 
@@ -687,4 +691,306 @@ test("markPaid memperbarui status pembayaran pemilik dan status selesai oleh adm
   assert.equal(adminCompleteRes.statusCode, 200);
   assert.equal(adminCompleteRes.body.booking.booking_status, "completed");
   assert.equal(adminCompleteRes.body.booking.payment_status, "paid");
+});
+
+// =========================================================================
+// 4. RETURN FLOW, LATE FEE, FALLBACK SCHEMA, AND CANCEL TESTS
+// =========================================================================
+test("computeReturnSummary menghitung keterlambatan, estimasi denda, dan hak aksi dengan tepat", () => {
+  const onTime = computeReturnSummary(
+    {
+      end_date: "2026-12-10",
+      booking_status: "active",
+      payment_status: "paid",
+      vehicles: { price_per_day: 100000 },
+    },
+    { today: "2026-12-10" }
+  );
+  assert.equal(onTime.is_late, false);
+  assert.equal(onTime.late_days, 0);
+  assert.equal(onTime.estimated_late_fee, 0);
+  assert.equal(onTime.can_request_return, true);
+  assert.equal(onTime.can_cancel, false);
+
+  const late = computeReturnSummary(
+    {
+      end_date: "2026-12-10",
+      booking_status: "booked",
+      payment_status: "paid",
+      vehicles: { price_per_day: 100000 },
+    },
+    { today: "2026-12-13" }
+  );
+  assert.equal(late.is_late, true);
+  assert.equal(late.late_days, 3);
+  assert.equal(late.estimated_late_fee, 300000);
+  assert.equal(late.can_request_return, true);
+
+  const unpaid = computeReturnSummary(
+    {
+      end_date: "2026-12-10",
+      booking_status: "booked",
+      payment_status: "pending",
+      vehicles: { price_per_day: 100000 },
+    },
+    { today: "2026-12-12" }
+  );
+  assert.equal(unpaid.can_request_return, false);
+  assert.equal(unpaid.can_cancel, true);
+});
+
+test("Flow pengembalian barang penuh: ajukan pengembalian, kunci item tetap aktif, verifikasi admin & buka stok kembali", async () => {
+  const mockDb = createMockSupabase({
+    users: [{ id: 10, username: "rendy", email: "rendy@example.com", role: "user" }],
+    vehicles: [{ id: 7, name: "Kamera Sony A7 III", price_per_day: 150000 }],
+    bookings: [
+      {
+        id: 77,
+        user_id: 10,
+        vehicle_id: 7,
+        game_account_id: null,
+        booking_code: "BK-RET-77",
+        start_date: "2099-09-10",
+        end_date: "2099-09-12",
+        total_price: 450000,
+        pickup_location: "Jl. Dr. Mansyur No. 5",
+        dropoff_location: "",
+        payment_status: "pending",
+        booking_status: "booked",
+      },
+    ],
+  });
+
+  const requestReturn = requestReturnHandler(mockDb);
+  const updateStatus = updateBookingStatusHandler(mockDb);
+
+  // 1. User lain tidak bisa mengajukan pengembalian (403)
+  const wrongUserRes = createMockRes();
+  await requestReturn(
+    { params: { id: 77 }, user: { id: 99, role: "user" }, body: { dropoff_location: "Medan" } },
+    wrongUserRes
+  );
+  assert.equal(wrongUserRes.statusCode, 403);
+
+  // 2. Pesanan belum lunas tidak bisa diajukan pengembalian (400)
+  const unpaidRes = createMockRes();
+  await requestReturn(
+    { params: { id: 77 }, user: { id: 10, role: "user" }, body: { dropoff_location: "Medan" } },
+    unpaidRes
+  );
+  assert.equal(unpaidRes.statusCode, 400);
+
+  // Tandai lunas
+  mockDb.store.bookings[0].payment_status = "paid";
+
+  // 3. Barang fisik wajib memiliki dropoff_location (400)
+  const noDropoffRes = createMockRes();
+  await requestReturn(
+    { params: { id: 77 }, user: { id: 10, role: "user" }, body: { return_condition: "good" } },
+    noDropoffRes
+  );
+  assert.equal(noDropoffRes.statusCode, 400);
+
+  // 4. Pengajuan pengembalian sukses -> booking_status = return_requested
+  const okReturnRes = createMockRes();
+  await requestReturn(
+    {
+      params: { id: 77 },
+      user: { id: 10, role: "user" },
+      body: {
+        return_condition: "good",
+        return_note: "Lensa, baterai, dan tas lengkap.",
+        dropoff_location: "Jl. Dr. Mansyur No. 5",
+      },
+    },
+    okReturnRes
+  );
+  assert.equal(okReturnRes.statusCode, 200);
+  assert.equal(okReturnRes.body.booking.booking_status, "return_requested");
+  assert.equal(okReturnRes.body.booking.dropoff_location, "Jl. Dr. Mansyur No. 5");
+
+  // 5. Selama return_requested, item tetap terkunci untuk penyewa lain (409)
+  const lockedCheck = await checkItemAvailability(mockDb, {
+    vehicle_id: 7,
+    start_date: "2099-09-10",
+    end_date: "2099-09-12",
+    today: "2099-09-01",
+  });
+  assert.equal(lockedCheck.available, false);
+  assert.equal(lockedCheck.status, 409);
+
+  // 6. Pengajuan ganda ditolak (400)
+  const dupRes = createMockRes();
+  await requestReturn(
+    { params: { id: 77 }, user: { id: 10, role: "user" }, body: { dropoff_location: "Medan" } },
+    dupRes
+  );
+  assert.equal(dupRes.statusCode, 400);
+
+  // 7. User biasa ditolak mengubah status di endpoint admin (403)
+  const nonAdminRes = createMockRes();
+  await updateStatus(
+    { params: { id: 77 }, user: { id: 10, role: "user" }, body: { booking_status: "completed" } },
+    nonAdminRes
+  );
+  assert.equal(nonAdminRes.statusCode, 403);
+
+  // 8. Admin tolak pengembalian -> kembali ke active, lalu verifikasi -> completed
+  const rejectRes = createMockRes();
+  await updateStatus(
+    {
+      params: { id: 77 },
+      user: { id: 1, role: "admin" },
+      body: { booking_status: "active", return_note: "Belum sampai di pos" },
+    },
+    rejectRes
+  );
+  assert.equal(rejectRes.statusCode, 200);
+  assert.equal(rejectRes.body.booking.booking_status, "active");
+
+  const confirmRes = createMockRes();
+  await updateStatus(
+    {
+      params: { id: 77 },
+      user: { id: 1, role: "admin" },
+      body: {
+        booking_status: "completed",
+        return_condition: "good",
+        return_note: "Dicek admin, kondisi mulus",
+        damage_fee: 0,
+      },
+    },
+    confirmRes
+  );
+  assert.equal(confirmRes.statusCode, 200);
+  assert.equal(confirmRes.body.booking.booking_status, "completed");
+
+  // 9. Setelah completed, item langsung tersedia kembali
+  const unlockedCheck = await checkItemAvailability(mockDb, {
+    vehicle_id: 7,
+    start_date: "2099-09-10",
+    end_date: "2099-09-12",
+    today: "2099-09-01",
+  });
+  assert.equal(unlockedCheck.available, true);
+  assert.equal(unlockedCheck.remainingStock, 1);
+});
+
+test("Fallback PGRST204 tetap menuntaskan pengajuan dan konfirmasi pengembalian meski kolom opsional belum ada di DB", async () => {
+  const baseDb = createMockSupabase({
+    game_accounts: [{ id: "ga-9", name: "Valorant Immortal", price_per_day: 50000 }],
+    bookings: [
+      {
+        id: 88,
+        user_id: 10,
+        vehicle_id: null,
+        game_account_id: "ga-9",
+        booking_code: "BK-FALLBACK-88",
+        start_date: "2099-10-01",
+        end_date: "2099-10-02",
+        total_price: 100000,
+        pickup_location: "WA 081234",
+        payment_status: "paid",
+        booking_status: "booked",
+      },
+    ],
+  });
+
+  // Bungkus update agar menolak kolom opsional dengan PGRST204 persis seperti PostgREST Supabase
+  const strictSchemaDb = {
+    store: baseDb.store,
+    from(tableName) {
+      const table = baseDb.from(tableName);
+      if (tableName !== "bookings") return table;
+      const origUpdate = table.update.bind(table);
+      table.update = (patch) => {
+        const hasExtraCol = Object.keys(patch).some((key) =>
+          ["return_condition", "return_note", "return_requested_at", "returned_at", "late_fee", "damage_fee"].includes(key)
+        );
+        if (hasExtraCol) {
+          const errorResult = {
+            data: null,
+            error: {
+              code: "PGRST204",
+              message: "Could not find the 'return_condition' column of 'bookings' in the schema cache",
+            },
+          };
+          const errChain = {
+            eq: () => errChain,
+            select: () => errChain,
+            single: () => Promise.resolve(errorResult),
+          };
+          return errChain;
+        }
+        return origUpdate(patch);
+      };
+      return table;
+    },
+  };
+
+  const requestReturn = requestReturnHandler(strictSchemaDb);
+  const updateStatus = updateBookingStatusHandler(strictSchemaDb);
+
+  const reqRes = createMockRes();
+  await requestReturn(
+    {
+      params: { id: 88 },
+      user: { id: 10, role: "user" },
+      body: { return_condition: "good", return_note: "Sudah logout" },
+    },
+    reqRes
+  );
+  assert.equal(reqRes.statusCode, 200);
+  assert.equal(reqRes.body.booking.booking_status, "return_requested");
+
+  const doneRes = createMockRes();
+  await updateStatus(
+    {
+      params: { id: 88 },
+      user: { id: 1, role: "admin" },
+      body: { booking_status: "completed", return_condition: "good" },
+    },
+    doneRes
+  );
+  assert.equal(doneRes.statusCode, 200);
+  assert.equal(doneRes.body.booking.booking_status, "completed");
+});
+
+test("cancelMyBooking membatalkan pesanan pending dan membuka stok item kembali", async () => {
+  const mockDb = createMockSupabase({
+    vehicles: [{ id: 15, name: "Honda PCX 160", price_per_day: 130000 }],
+    bookings: [
+      {
+        id: 91,
+        user_id: 10,
+        vehicle_id: 15,
+        booking_code: "BK-CXL-91",
+        start_date: "2099-11-10",
+        end_date: "2099-11-11",
+        total_price: 260000,
+        payment_status: "pending",
+        booking_status: "booked",
+      },
+    ],
+  });
+
+  const cancelBooking = cancelMyBookingHandler(mockDb);
+
+  const otherRes = createMockRes();
+  await cancelBooking({ params: { id: 91 }, user: { id: 99, role: "user" } }, otherRes);
+  assert.equal(otherRes.statusCode, 403);
+
+  const okRes = createMockRes();
+  await cancelBooking({ params: { id: 91 }, user: { id: 10, role: "user" } }, okRes);
+  assert.equal(okRes.statusCode, 200);
+  assert.equal(okRes.body.booking.booking_status, "cancelled");
+  assert.equal(okRes.body.booking.payment_status, "failed");
+
+  const avail = await checkItemAvailability(mockDb, {
+    vehicle_id: 15,
+    start_date: "2099-11-10",
+    end_date: "2099-11-11",
+    today: "2099-11-01",
+  });
+  assert.equal(avail.available, true);
 });

@@ -33,7 +33,7 @@ export default function AddToCart({ type, item, disabled = false }) {
         className={
           disabled
             ? "mt-2 w-full cursor-not-allowed rounded-xl border border-stone-700 bg-stone-800/70 px-4 py-3 font-semibold text-stone-500"
-            : "mt-2 rounded-xl border border-stone-600 px-4 py-3 font-semibold text-stone-200 hover:border-amber-500"
+            : "mt-2 w-full rounded-xl border border-stone-600 px-4 py-3 font-semibold text-stone-200 hover:border-amber-500"
         }
       >
         {disabled ? "Tidak Tersedia" : "Tambah ke keranjang"}

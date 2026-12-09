@@ -5,7 +5,18 @@ import { cartKey, readCart, removeCartItem } from "../utils/cartStorage";
 
 function bookingPath(item) {
   const route = item.item_type === "game_account" ? "booking-game" : "booking";
-  return `/${route}/${item.item_id}`;
+  const basePath = `/${route}/${item.item_id}`;
+  if (item.item_type === "game_account" && Number(item.duration_days) > 0) {
+    const qty = Math.max(1, Number(item.quantity) || 1);
+    const duration = Number(item.duration_days);
+    const params = new URLSearchParams({
+      days: String(duration * qty),
+      duration: String(duration),
+      qty: String(qty),
+    });
+    return `${basePath}?${params.toString()}`;
+  }
+  return basePath;
 }
 
 export default function Cart() {

@@ -12,7 +12,7 @@ function formatRupiah(value) {
 export default function Payment() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { token, user } = useAuth();
+  const { token, user, logout } = useAuth();
   const bookingId = new URLSearchParams(location.search).get("bookingId");
 
   const [booking, setBooking] = useState(null);
@@ -41,6 +41,11 @@ export default function Payment() {
           headers: { Authorization: `Bearer ${token}` },
         });
         const data = await response.json();
+        if (response.status === 401) {
+          logout();
+          navigate("/login", { replace: true, state: { sessionExpired: true } });
+          return;
+        }
         if (!response.ok) throw new Error(data.msg || "Gagal mengambil detail pemesanan.");
 
         const selectedBooking = Array.isArray(data)
@@ -60,7 +65,7 @@ export default function Payment() {
     return () => {
       active = false;
     };
-  }, [bookingId, token]);
+  }, [bookingId, token, logout, navigate]);
 
   function handleFormChange(event) {
     const { name, value } = event.target;
@@ -110,6 +115,11 @@ export default function Payment() {
       });
 
       const data = await response.json();
+      if (response.status === 401) {
+        logout();
+        navigate("/login", { replace: true, state: { sessionExpired: true } });
+        return;
+      }
       if (!response.ok) throw new Error(data.msg || "Konfirmasi pembayaran gagal.");
 
       navigate("/orders", {

@@ -10,7 +10,7 @@ import { fetchActiveBookings, findActiveBookingForItem } from "../utils/activeBo
 export default function Booking() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { token, user } = useAuth();
+  const { token, user, logout } = useAuth();
 
   const [vehicle, setVehicle] = useState(null);
   const [activeBooking, setActiveBooking] = useState(null);
@@ -102,6 +102,11 @@ export default function Booking() {
       });
 
       const data = await response.json();
+      if (response.status === 401) {
+        logout();
+        navigate("/login", { replace: true, state: { sessionExpired: true } });
+        return;
+      }
       if (!response.ok) throw new Error(data.msg || "Gagal membuat pemesanan.");
       if (!data.booking?.id) throw new Error("Pemesanan berhasil dikirim, tetapi ID booking tidak ditemukan.");
 

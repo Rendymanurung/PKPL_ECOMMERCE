@@ -32,15 +32,26 @@ export async function getGameAccountById(req, res) {
 // CREATE GAME ACCOUNT (admin only)
 // ===============================
 export async function createGameAccount(req, res) {
-  const { name, game, price_per_day, image_url, description, specification, images } = req.body;
+  const { name, game, price_per_day, image_url, description, specification, images } = req.body || {};
+  const numericPrice = Number(price_per_day);
+  if (
+    typeof name !== "string" ||
+    !name.trim() ||
+    typeof game !== "string" ||
+    !game.trim() ||
+    !Number.isFinite(numericPrice) ||
+    numericPrice <= 0
+  ) {
+    return res.status(400).json({ msg: "Nama akun, nama game, dan harga per hari lebih dari 0 wajib diisi." });
+  }
 
   const { data, error } = await supabase
     .from("game_accounts")
     .insert([
       {
-        name,
-        game,
-        price_per_day,
+        name: name.trim(),
+        game: game.trim(),
+        price_per_day: numericPrice,
         image_url,
         description,
         specification: specification || [],
@@ -59,14 +70,25 @@ export async function createGameAccount(req, res) {
 // ===============================
 export async function updateGameAccount(req, res) {
   const { id } = req.params;
-  const { name, game, price_per_day, image_url, description, specification, images } = req.body;
+  const { name, game, price_per_day, image_url, description, specification, images } = req.body || {};
+  const numericPrice = Number(price_per_day);
+  if (
+    typeof name !== "string" ||
+    !name.trim() ||
+    typeof game !== "string" ||
+    !game.trim() ||
+    !Number.isFinite(numericPrice) ||
+    numericPrice <= 0
+  ) {
+    return res.status(400).json({ msg: "Nama akun, nama game, dan harga per hari lebih dari 0 wajib diisi." });
+  }
 
   const { error } = await supabase
     .from("game_accounts")
     .update({
-      name,
-      game,
-      price_per_day,
+      name: name.trim(),
+      game: game.trim(),
+      price_per_day: numericPrice,
       image_url,
       description,
       specification: specification || [],

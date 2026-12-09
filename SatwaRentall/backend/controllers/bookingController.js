@@ -1,9 +1,55 @@
 // controllers/bookingController.js
 import supabase from "../config/supabase.js";
 import {
+  ACTIVE_BOOKING_STATUSES,
   checkItemAvailability,
+  computeReturnSummary,
   findBatchSelfConflicts,
 } from "../utils/bookingAvailability.js";
+
+const VALID_RETURN_CONDITIONS = ["good", "minor_issue", "damaged"];
+
+function isMissingColumnError(error) {
+  if (!error) return false;
+  const code = String(error.code || "");
+  const message = String(error.message || "");
+  return (
+    code === "PGRST204" ||
+    /could not find .* column/i.test(message) ||
+    /column .* does not exist/i.test(message)
+  );
+}
+
+/**
+ * Memperbarui baris booking dengan fallback ke kolom inti jika kolom audit pengembalian
+ * belum ditambahkan pada tabel Supabase.
+ */
+async function updateBookingWithFallback(supabaseClient, id, coreUpdates, optionalUpdates = {}) {
+  const cleanOptional = Object.fromEntries(
+    Object.entries(optionalUpdates).filter(([, value]) => value !== undefined)
+  );
+  const hasOptional = Object.keys(cleanOptional).length > 0;
+
+  if (hasOptional) {
+    const attempt = await supabaseClient
+      .from("bookings")
+      .update({ ...coreUpdates, ...cleanOptional })
+      .eq("id", id)
+      .select()
+      .single();
+
+    if (!attempt.error || !isMissingColumnError(attempt.error)) {
+      return attempt;
+    }
+  }
+
+  return supabaseClient
+    .from("bookings")
+    .update(coreUpdates)
+    .eq("id", id)
+    .select()
+    .single();
+}
 
 /**
  * generate booking code like BK-YYYYMMDD-XXXX
@@ -173,10 +219,13 @@ async function enrichBookings(supabaseClient, bookings, { includeUsers = false }
   const userById = new Map((usersRes.data || []).map((u) => [String(u.id), u]));
 
   return rows.map((row) => {
+    const vehicles = row.vehicle_id != null ? vehicleById.get(String(row.vehicle_id)) || null : null;
+    const game_accounts = row.game_account_id ? gameById.get(String(row.game_account_id)) || null : null;
     const enriched = {
       ...row,
-      vehicles: row.vehicle_id != null ? vehicleById.get(String(row.vehicle_id)) || null : null,
-      game_accounts: row.game_account_id ? gameById.get(String(row.game_account_id)) || null : null,
+      vehicles,
+      game_accounts,
+      return_summary: computeReturnSummary({ ...row, vehicles, game_accounts }),
     };
 
     if (includeUsers) {
@@ -301,14 +350,289 @@ export function markPaidHandler(supabaseClient = supabase) {
 
 export const markPaid = markPaidHandler(supabase);
 
+/**
+ * Penyewa (atau admin) mengajukan pengembalian barang / akun game yang sudah lunas.
+ * Mengubah booking_status menjadi 'return_requested' sampai admin memverifikasi pengembalian.
+ */
+export function requestReturnHandler(supabaseClient = supabase) {
+  return async (req, res) => {
+    try {
+      const userId = Number(req.user?.id);
+      if (!userId) return res.status(401).json({ msg: "Unauthorized" });
+
+      const { id } = req.params;
+      const {
+        return_condition = "good",
+        return_note = "",
+        dropoff_location,
+      } = req.body || {};
+
+      if (!VALID_RETURN_CONDITIONS.includes(return_condition)) {
+        return res.status(400).json({ msg: "Kondisi pengembalian tidak valid." });
+      }
+      if (typeof return_note !== "string" || return_note.trim().length > 500) {
+        return res.status(400).json({ msg: "Catatan pengembalian maksimal 500 karakter." });
+      }
+
+      const bookingQ = await supabaseClient
+        .from("bookings")
+        .select("*")
+        .eq("id", id)
+        .single();
+      if (bookingQ.error || !bookingQ.data) {
+        return res.status(404).json({ msg: bookingQ.error?.message || "Pesanan tidak ditemukan." });
+      }
+
+      const booking = bookingQ.data;
+      const isOwner = String(booking.user_id) === String(userId);
+      const isAdmin = req.user?.role === "admin";
+      if (!isOwner && !isAdmin) return res.status(403).json({ msg: "Forbidden" });
+
+      if (booking.booking_status === "completed") {
+        return res.status(400).json({ msg: "Pesanan ini sudah selesai dan dikembalikan." });
+      }
+      if (booking.booking_status === "cancelled") {
+        return res.status(400).json({ msg: "Pesanan yang dibatalkan tidak dapat dikembalikan." });
+      }
+      if (booking.booking_status === "return_requested") {
+        return res.status(400).json({ msg: "Pengajuan pengembalian untuk pesanan ini sudah dikirim." });
+      }
+      if (booking.payment_status !== "paid") {
+        return res.status(400).json({ msg: "Selesaikan pembayaran terlebih dahulu sebelum mengajukan pengembalian." });
+      }
+
+      const cleanDropoff =
+        typeof dropoff_location === "string" ? dropoff_location.trim() : "";
+      const isVehicleBooking = booking.vehicle_id != null && !booking.game_account_id;
+      if (isVehicleBooking && !cleanDropoff && !String(booking.dropoff_location || "").trim()) {
+        return res.status(400).json({ msg: "Lokasi pengembalian barang wajib diisi." });
+      }
+
+      const [enrichedBooking] = await enrichBookings(supabaseClient, [booking]);
+      const summary = enrichedBooking?.return_summary || computeReturnSummary(booking);
+      const nowIso = new Date().toISOString();
+      const cleanNote = return_note.trim();
+
+      const coreUpdates = {
+        booking_status: "return_requested",
+        updated_at: nowIso,
+        ...(cleanDropoff ? { dropoff_location: cleanDropoff } : {}),
+      };
+      const optionalUpdates = {
+        return_condition,
+        return_note: cleanNote || null,
+        return_requested_at: nowIso,
+        late_fee: summary.estimated_late_fee,
+      };
+
+      const { data, error } = await updateBookingWithFallback(
+        supabaseClient,
+        id,
+        coreUpdates,
+        optionalUpdates
+      );
+
+      if (error) return res.status(400).json({ msg: error.message });
+
+      const [finalBooking] = await enrichBookings(supabaseClient, [data]);
+      return res.json({
+        msg: "Pengajuan pengembalian berhasil dikirim dan menunggu konfirmasi admin.",
+        booking: finalBooking || data,
+      });
+    } catch (err) {
+      console.error("requestReturn:", err);
+      return res.status(500).json({ msg: "Server error" });
+    }
+  };
+}
+
+export const requestReturn = requestReturnHandler(supabase);
+
+/**
+ * Admin memperbarui status siklus sewa: 'active' (diserahkan/ditolak pengembaliannya),
+ * 'completed' (pengembalian terverifikasi & item dibuka kembali), atau 'cancelled'.
+ */
+export function updateBookingStatusHandler(supabaseClient = supabase) {
+  return async (req, res) => {
+    try {
+      if (req.user?.role !== "admin") return res.status(403).json({ msg: "Forbidden" });
+
+      const { id } = req.params;
+      const {
+        booking_status,
+        return_condition,
+        return_note,
+        damage_fee,
+      } = req.body || {};
+
+      const allowedTargets = ["active", "completed", "cancelled"];
+      if (!allowedTargets.includes(booking_status)) {
+        return res.status(400).json({ msg: "Status pesanan tidak valid." });
+      }
+      if (return_condition !== undefined && !VALID_RETURN_CONDITIONS.includes(return_condition)) {
+        return res.status(400).json({ msg: "Kondisi pengembalian tidak valid." });
+      }
+      if (return_note !== undefined && (typeof return_note !== "string" || return_note.trim().length > 500)) {
+        return res.status(400).json({ msg: "Catatan pengembalian maksimal 500 karakter." });
+      }
+      if (damage_fee !== undefined && (!Number.isFinite(Number(damage_fee)) || Number(damage_fee) < 0)) {
+        return res.status(400).json({ msg: "Biaya kerusakan tidak valid." });
+      }
+
+      const bookingQ = await supabaseClient
+        .from("bookings")
+        .select("*")
+        .eq("id", id)
+        .single();
+      if (bookingQ.error || !bookingQ.data) {
+        return res.status(404).json({ msg: bookingQ.error?.message || "Pesanan tidak ditemukan." });
+      }
+
+      const booking = bookingQ.data;
+      const nowIso = new Date().toISOString();
+
+      if (booking_status === "completed") {
+        if (booking.booking_status === "cancelled") {
+          return res.status(400).json({ msg: "Pesanan yang sudah dibatalkan tidak dapat diselesaikan." });
+        }
+        if (booking.payment_status !== "paid") {
+          return res.status(400).json({
+            msg: "Pesanan belum lunas. Verifikasi pembayaran terlebih dahulu sebelum menyelesaikan pengembalian.",
+          });
+        }
+      } else if (booking_status === "active") {
+        if (["completed", "cancelled"].includes(booking.booking_status)) {
+          return res.status(400).json({ msg: "Pesanan yang sudah selesai atau dibatalkan tidak dapat diaktifkan kembali." });
+        }
+        if (booking.payment_status !== "paid") {
+          return res.status(400).json({ msg: "Pesanan belum lunas sehingga belum dapat dimulai." });
+        }
+      } else if (booking_status === "cancelled") {
+        if (booking.booking_status === "completed") {
+          return res.status(400).json({ msg: "Pesanan yang sudah selesai tidak dapat dibatalkan." });
+        }
+      }
+
+      const [enrichedBooking] = await enrichBookings(supabaseClient, [booking]);
+      const summary = enrichedBooking?.return_summary || computeReturnSummary(booking);
+
+      const coreUpdates = {
+        booking_status,
+        updated_at: nowIso,
+        ...(booking_status === "cancelled" && booking.payment_status === "pending"
+          ? { payment_status: "failed" }
+          : {}),
+      };
+      const optionalUpdates =
+        booking_status === "completed"
+          ? {
+              returned_at: nowIso,
+              late_fee: summary.estimated_late_fee,
+              ...(return_condition !== undefined ? { return_condition } : {}),
+              ...(return_note !== undefined ? { return_note: return_note.trim() || null } : {}),
+              ...(damage_fee !== undefined ? { damage_fee: Math.round(Number(damage_fee)) } : {}),
+            }
+          : {
+              ...(return_note !== undefined ? { return_note: return_note.trim() || null } : {}),
+            };
+
+      const { data, error } = await updateBookingWithFallback(
+        supabaseClient,
+        id,
+        coreUpdates,
+        optionalUpdates
+      );
+
+      if (error) return res.status(400).json({ msg: error.message });
+
+      const [finalBooking] = await enrichBookings(supabaseClient, [data], { includeUsers: true });
+      const messages = {
+        active:
+          booking.booking_status === "return_requested"
+            ? "Pengajuan pengembalian dikembalikan ke status aktif (barang belum diterima)."
+            : "Pesanan ditandai sedang berlangsung (barang/akun telah diserahkan).",
+        completed: "Pengembalian berhasil dikonfirmasi dan item kini tersedia kembali.",
+        cancelled: "Pesanan berhasil dibatalkan.",
+      };
+
+      return res.json({
+        msg: messages[booking_status] || "Status pesanan diperbarui.",
+        booking: finalBooking || data,
+      });
+    } catch (err) {
+      console.error("updateBookingStatus:", err);
+      return res.status(500).json({ msg: "Server error" });
+    }
+  };
+}
+
+export const updateBookingStatus = updateBookingStatusHandler(supabase);
+
+/**
+ * Penyewa (atau admin) membatalkan pesanan yang masih pending dan belum dibayar.
+ */
+export function cancelMyBookingHandler(supabaseClient = supabase) {
+  return async (req, res) => {
+    try {
+      const userId = Number(req.user?.id);
+      if (!userId) return res.status(401).json({ msg: "Unauthorized" });
+
+      const { id } = req.params;
+      const bookingQ = await supabaseClient
+        .from("bookings")
+        .select("*")
+        .eq("id", id)
+        .single();
+      if (bookingQ.error || !bookingQ.data) {
+        return res.status(404).json({ msg: bookingQ.error?.message || "Pesanan tidak ditemukan." });
+      }
+
+      const booking = bookingQ.data;
+      const isOwner = String(booking.user_id) === String(userId);
+      const isAdmin = req.user?.role === "admin";
+      if (!isOwner && !isAdmin) return res.status(403).json({ msg: "Forbidden" });
+
+      if (booking.payment_status !== "pending" || booking.booking_status !== "booked") {
+        return res.status(400).json({
+          msg: "Hanya pesanan berstatus belum dibayar yang dapat dibatalkan.",
+        });
+      }
+
+      const { data, error } = await supabaseClient
+        .from("bookings")
+        .update({
+          booking_status: "cancelled",
+          payment_status: "failed",
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", id)
+        .select()
+        .single();
+
+      if (error) return res.status(400).json({ msg: error.message });
+
+      const [finalBooking] = await enrichBookings(supabaseClient, [data]);
+      return res.json({
+        msg: "Pesanan berhasil dibatalkan dan item kembali tersedia.",
+        booking: finalBooking || data,
+      });
+    } catch (err) {
+      console.error("cancelMyBooking:", err);
+      return res.status(500).json({ msg: "Server error" });
+    }
+  };
+}
+
+export const cancelMyBooking = cancelMyBookingHandler(supabase);
+
 export function getActiveBookingsHandler(supabaseClient = supabase) {
   return async (req, res) => {
     try {
-      // ambil booking yang sedang 'booked' atau 'active'
+      // ambil booking yang sedang 'booked', 'active', atau 'return_requested'
       const { data, error } = await supabaseClient
         .from("bookings")
         .select("id, booking_code, user_id, vehicle_id, game_account_id, start_date, end_date, total_price, booking_status, payment_status")
-        .in("booking_status", ["booked", "active"])
+        .in("booking_status", ACTIVE_BOOKING_STATUSES)
         .order("start_date", { ascending: true })
         .limit(200);
 
